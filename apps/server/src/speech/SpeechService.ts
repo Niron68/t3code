@@ -30,6 +30,7 @@ import {
   normalizeSpeechCustomWords,
   speechRecognitionWords,
 } from "./customWords.ts";
+import * as SpeechCleanupTagger from "./cleanup/CleanupTagger.ts";
 import { removeSpeechFillerWords } from "./fillerWords.ts";
 import {
   DEFAULT_SPEECH_MODEL_ID,
@@ -178,6 +179,13 @@ export class SpeechService extends Context.Service<
   }
 >()("t3/speech/SpeechService") {}
 
+const countCue = (text: string, cue: string) => {
+  if (!cue) return 0;
+  const words = cue.split(/\s+/).map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  const pattern = new RegExp(`(?<![\\p{L}\\p{N}_])${words.join("\\s+")}(?![\\p{L}\\p{N}_])`, "giu");
+  return text.match(pattern)?.length ?? 0;
+};
+
 const UNLOAD_MILLISECONDS: Record<Exclude<SpeechModelUnloadTimeout, "never">, number> = {
   immediately: 0,
   min_2: 2 * 60_000,
@@ -192,6 +200,7 @@ const make = Effect.gen(function* () {
   const architecture = yield* HostProcess.Architecture;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const store = yield* SpeechModelStore.SpeechModelStore;
+  const cleanupTagger = yield* SpeechCleanupTagger.SpeechCleanupTagger;
   const scope = yield* Effect.scope;
   const clock = yield* Clock.Clock;
   const now = () => clock.currentTimeMillisUnsafe();
@@ -268,7 +277,7 @@ const make = Effect.gen(function* () {
       clearUnloadTimer();
       lifetime.abort();
       await disposeModel();
-    }),
+    }).pipe(Effect.andThen(cleanupTagger.release)),
   );
 
   yield* Stream.fromQueue(unloadRequests).pipe(
@@ -284,6 +293,7 @@ const make = Effect.gen(function* () {
                 return;
               }
               yield* Effect.promise(() => disposeModel().catch(() => undefined)).pipe(
+                Effect.andThen(cleanupTagger.release),
                 Effect.uninterruptible,
               );
             }),
@@ -569,17 +579,29 @@ const make = Effect.gen(function* () {
       : Effect.void,
   );
 
-  const finalizeTranscript = (
+  // English final transcripts go through the cleanup tagger when it is installed and answers
+  // in time; anything else keeps the word-list filler removal.
+  const finalizeTranscript = Effect.fn("SpeechService.finalizeTranscript")(function* (
     text: string,
     options: SpeechTranscriptionOptions,
     language: string | undefined,
-  ) => {
-    return (
-      options.speechRemoveFillerWords
-        ? removeSpeechFillerWords(text, language, options.speechCorrectionWord)
-        : text
-    ).trim();
-  };
+    modelId: string,
+    terms: ReadonlyArray<string>,
+  ) {
+    if (!options.speechRemoveFillerWords) return text.trim();
+    const cue = options.speechCorrectionWord?.trim() ?? "";
+    if (language?.split(/[-_]/, 1)[0]?.toLowerCase() === "en") {
+      const cleaned = yield* cleanupTagger.clean({
+        text,
+        asr: /parakeet/i.test(modelId) ? "parakeet" : "qwen3",
+        terms: cue ? [...terms, cue] : terms,
+      });
+      // The correction cue is kept for the separately consented cleanup pass.
+      if (cleaned !== undefined && countCue(cleaned, cue) === countCue(text, cue))
+        return cleaned.trim();
+    }
+    return removeSpeechFillerWords(text, language, options.speechCorrectionWord).trim();
+  });
 
   // Prewarm: loads the selected model and Silero when installed. It holds no busy slot, so a
   // recording that starts meanwhile joins the same load instead of failing or loading twice.
@@ -717,10 +739,12 @@ const make = Effect.gen(function* () {
               vocabularyFor(inference).length > 0 ? [] : customWords,
               dictionary,
             );
-            return finalizeTranscript(
+            return yield* finalizeTranscript(
               correct(result.text),
               options,
               translateToEnglish ? "en" : language === "auto" ? undefined : language,
+              definition.id,
+              recognitionWords,
             );
           }).pipe(
             Effect.ensuring(
@@ -916,12 +940,18 @@ const make = Effect.gen(function* () {
           throw cause;
         }
         finished = true;
-        return finalizeTranscript(
-          correct(text),
-          options,
-          translateToEnglish ? "en" : language === "auto" ? undefined : language,
-        );
-      }),
+        return correct(text);
+      }).pipe(
+        Effect.flatMap((text) =>
+          finalizeTranscript(
+            text,
+            options,
+            translateToEnglish ? "en" : language === "auto" ? undefined : language,
+            definition.id,
+            recognitionWords,
+          ),
+        ),
+      ),
     };
   });
 
@@ -934,6 +964,7 @@ const make = Effect.gen(function* () {
         "model unload",
         requireSupported.pipe(
           Effect.andThen(attempt("model unload", disposeModel)),
+          Effect.andThen(cleanupTagger.release),
           Effect.uninterruptible,
         ),
         () => false,
