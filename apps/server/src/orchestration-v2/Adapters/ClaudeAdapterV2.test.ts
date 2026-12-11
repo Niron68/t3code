@@ -3083,7 +3083,10 @@ describe("ClaudeAdapterV2 background compaction", () => {
                   return querySession(
                     Stream.fromQueue(liveMessages),
                     undefined,
-                    Queue.shutdown(liveMessages),
+                    // Claude writes the turn's last entry as it exits.
+                    fileSystem
+                      .writeFileString(sourcePath, `${[...beforeCut, ...afterCut].join("\n")}\n`)
+                      .pipe(Effect.orDie, Effect.andThen(Queue.shutdown(liveMessages))),
                   );
                 // Stands in for Claude's /compact on the copy: a boundary and a summary.
                 const copyPath = NodePath.join(projectDir, `${copyId}.jsonl`);
@@ -3184,6 +3187,8 @@ describe("ClaudeAdapterV2 background compaction", () => {
         const compactionQuery = openedQueries[1];
         assert.equal(compactionQuery?.options.resume, prepared.nativeThreadId);
         assert.equal(compactionQuery?.options.model, openedQueries[0]?.options.model);
+        // Force stop and OOM reports for the thread keep pointing at the agent's process.
+        assert.isTrue(compactionQuery?.untracked);
         // The copy runs no tools or dialogs, and the SDK rejects dialog kinds without a handler.
         assert.isFunction(openedQueries[0]?.options.onUserDialog);
         assert.isDefined(openedQueries[0]?.options.supportedDialogKinds);
@@ -3261,10 +3266,25 @@ describe("ClaudeAdapterV2 background compaction", () => {
           `${[...beforeCut.slice(0, 2), entry(7, "user", "Rewound").replace(`"parentUuid":"${uuid(6)}"`, `"parentUuid":"${uuid(2)}"`)].join("\n")}\n`,
         );
         assert.isNull(yield* runtime.applyPreparedCompaction!({ providerThread, prepared }));
-
+        // So do parallel tool calls written as two branches after the cut: resume loads both.
         yield* fileSystem.writeFileString(
           sourcePath,
-          `${[...beforeCut, ...afterCut].join("\n")}\n`,
+          `${[
+            ...beforeCut,
+            JSON.stringify({
+              ...JSON.parse(entry(7, "assistant", toolUse("tool-3"), "tool_use")),
+              parentUuid: uuid(4),
+            }),
+            entry(8, "user", toolResult("tool-3", "SIBLING-FACT")),
+            ...afterCut,
+          ].join("\n")}\n`,
+        );
+        assert.isNull(yield* runtime.applyPreparedCompaction!({ providerThread, prepared }));
+
+        // The last entry is still half written when the turn ends.
+        yield* fileSystem.writeFileString(
+          sourcePath,
+          `${[...beforeCut, afterCut[0]].join("\n")}\n${afterCut[1]!.slice(0, 40)}`,
         );
         const applied = yield* runtime.applyPreparedCompaction!({ providerThread, prepared });
         assert.equal(applied?.id, providerThread.id);

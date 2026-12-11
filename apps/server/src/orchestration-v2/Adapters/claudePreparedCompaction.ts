@@ -85,6 +85,20 @@ const compactedAfter = (entries: ReadonlyArray<Entry>, uuid: string) => {
   return index < 0 || entries.slice(index + 1).some(isCompactionEntry);
 };
 
+// Parallel tool calls can leave a result on a branch beside the newest entry's chain. Claude's
+// resume still loads it, so a tail that follows the chain alone would drop it.
+const branchedAfter = (
+  entries: ReadonlyArray<Entry>,
+  chain: ReadonlyArray<Entry>,
+  uuid: string,
+) => {
+  const onChain = new Set(chain.map(uuidOf));
+  const index = entries.findIndex((entry) => uuidOf(entry) === uuid);
+  return entries
+    .slice(index + 1)
+    .some((entry) => isChainEntry(entry) && !onChain.has(uuidOf(entry)));
+};
+
 /** The newest completed entry on the session's active branch, the point to copy it at. */
 export function claudeCompactionCutPoint(transcript: string): string | undefined {
   const entries = parseTranscript(transcript);
@@ -97,7 +111,7 @@ export function claudeCompactionCutPoint(transcript: string): string | undefined
 
 /**
  * The lines that append the source's work after `cutPoint` to the compacted copy, or undefined
- * when the source no longer continues from the cut (compacted, rewound) or an entry is not one
+ * when the source no longer continues from the cut (compacted, rewound, branched) or an entry is not one
  * this understands. Each appended entry is re-chained after the copy's newest entry and records
  * the source entry it came from, as Claude's own fork does.
  */
@@ -116,7 +130,13 @@ export function claudePreparedCompactionTail(input: {
     return undefined;
   }
   const cutIndex = sourceChain.findIndex((entry) => uuidOf(entry) === input.cutPoint);
-  if (cutIndex < 0 || compactedAfter(sourceEntries, input.cutPoint)) return undefined;
+  if (
+    cutIndex < 0 ||
+    compactedAfter(sourceEntries, input.cutPoint) ||
+    branchedAfter(sourceEntries, sourceChain, input.cutPoint)
+  ) {
+    return undefined;
+  }
   const copiedCut = copyEntries.findLastIndex(
     (entry) => field(field(entry, "forkedFrom"), "messageUuid") === input.cutPoint,
   );

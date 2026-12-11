@@ -173,6 +173,7 @@ import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as Scope from "effect/Scope";
 import * as Schedule from "effect/Schedule";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -936,6 +937,8 @@ export type ClaudeAgentSdkQueryOptions = Omit<
 
 export interface ClaudeAgentSdkQueryOpenInput {
   readonly resume?: true;
+  /** A helper process beside the thread's agent: Force stop and OOM reports keep the agent's. */
+  readonly untracked?: true;
   readonly options: ClaudeAgentSdkQueryOptions;
   readonly threadId: ThreadId;
   readonly providerSessionId: OrchestrationV2ProviderSession["id"];
@@ -2006,7 +2009,7 @@ export const layerQueryRunner: Layer.Layer<
               command: binaryPath,
               args: [],
               name: "claude",
-              threadId: input.threadId,
+              threadId: input.untracked ? undefined : input.threadId,
               env: queryOptions.env,
             });
       const options =
@@ -16705,53 +16708,66 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           });
 
         // Runs /compact on a fork in its own process, opened like the live one.
-        const compactCopy = Effect.fnUntraced(function* (
-          live: ClaudeLiveQueryContext,
-          threadId: ThreadId,
-          copyNativeThreadId: string,
-        ) {
-          const {
-            sessionId: _sessionId,
-            resume: _resume,
-            resumeSessionAt: _resumeSessionAt,
-            canUseTool: _canUseTool,
-            onUserDialog: _onUserDialog,
-            supportedDialogKinds: _supportedDialogKinds,
-            onElicitation: _onElicitation,
-            hooks: _hooks,
-            ...shared
-          } = live.options;
-          const query = yield* Effect.acquireRelease(
-            queryRunner.open({
-              threadId,
-              providerSessionId: input.providerSessionId,
-              options: { ...shared, promptSuggestions: false, resume: copyNativeThreadId },
-            }),
-            (opened) => opened.close.pipe(Effect.ignore),
-          );
-          yield* query.offer(makeClaudeUserMessage({ text: "/compact" }));
-          return yield* query.messages.pipe(
-            Stream.takeUntil((message) => message.type === "result"),
-            Stream.runFold(
-              () => ({ compacted: false, afterTokenCount: undefined as number | undefined }),
-              (state, message) => {
-                if (message.type === "system" && message.subtype === "compact_boundary") {
-                  const postTokens = message.compact_metadata.post_tokens;
-                  return {
-                    compacted: true,
-                    afterTokenCount:
-                      typeof postTokens === "number" &&
-                      Number.isFinite(postTokens) &&
-                      postTokens > 0
-                        ? Math.round(postTokens)
-                        : undefined,
-                  };
-                }
-                return state;
-              },
-            ),
-          );
-        }, Effect.scoped);
+        const compactCopy = Effect.fnUntraced(
+          function* (live: ClaudeLiveQueryContext, threadId: ThreadId, copyNativeThreadId: string) {
+            const {
+              sessionId: _sessionId,
+              resume: _resume,
+              resumeSessionAt: _resumeSessionAt,
+              canUseTool: _canUseTool,
+              onUserDialog: _onUserDialog,
+              supportedDialogKinds: _supportedDialogKinds,
+              onElicitation: _onElicitation,
+              hooks: _hooks,
+              effort: _effort,
+              ...shared
+            } = live.options;
+            const query = yield* Effect.acquireRelease(
+              queryRunner.open({
+                threadId,
+                providerSessionId: input.providerSessionId,
+                untracked: true,
+                options: {
+                  ...shared,
+                  model: live.selection.apiModelId,
+                  ...(live.selection.effort === undefined
+                    ? {}
+                    : {
+                        effort: live.selection.effort as NonNullable<ClaudeQueryOptions["effort"]>,
+                      }),
+                  promptSuggestions: false,
+                  resume: copyNativeThreadId,
+                },
+              }),
+              (opened) => opened.close.pipe(Effect.ignore),
+            );
+            yield* query.offer(makeClaudeUserMessage({ text: "/compact" }));
+            return yield* query.messages.pipe(
+              Stream.takeUntil((message) => message.type === "result"),
+              Stream.runFold(
+                () => ({ compacted: false, afterTokenCount: undefined as number | undefined }),
+                (state, message) => {
+                  if (message.type === "system" && message.subtype === "compact_boundary") {
+                    const postTokens = message.compact_metadata.post_tokens;
+                    return {
+                      compacted: true,
+                      afterTokenCount:
+                        typeof postTokens === "number" &&
+                        Number.isFinite(postTokens) &&
+                        postTokens > 0
+                          ? Math.round(postTokens)
+                          : undefined,
+                    };
+                  }
+                  return state;
+                },
+              ),
+            );
+            // A child of the session's scope, so closing the session also ends the copy's process.
+          },
+          (effect) =>
+            Effect.flatMap(Scope.fork(sessionScope), (scope) => effect.pipe(Scope.use(scope))),
+        );
 
         const prepareCompaction = Effect.fn("ClaudeAdapterV2.prepareCompaction")(
           function* (prepareInput: {
@@ -16780,8 +16796,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             );
             if (
               live.pendingSelection !== undefined ||
-              live.selection.queryIdentity !== selection.queryIdentity ||
-              live.options.model !== selection.apiModelId
+              live.selection.queryIdentity !== selection.queryIdentity
             ) {
               return yield* backgroundCompactionError(
                 "Claude runs this session with another model selection than the thread's",
@@ -16846,38 +16861,55 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             const sourceRef = providerThread.nativeThreadRef;
             const source = sourceRef?.nativeId;
             if (
-              (yield* Ref.get(activeTurn)) !== null ||
               sourceRef === null ||
               source == null ||
               source !== prepared.sourceNativeThreadId ||
               providerThread.nativeConversationHeadRef !== null ||
-              resolveAdoptedNativeThreadId(source) !== source ||
-              scheduledWakeupsByNativeThread.has(source) ||
-              sessionCronNativeThreads.has(source) ||
-              (yield* hasPendingBackgroundWorkForThread(providerThread, { includeSubagents: true }))
+              resolveAdoptedNativeThreadId(source) !== source
             ) {
               return null;
             }
-            const sourceTranscript = yield* readTranscript(source);
+            // Closing the source drops what its process still owes the agent, such as an idle
+            // task outcome waiting for its wake turn.
+            const sourceBusy = Effect.gen(function* () {
+              return (
+                (yield* Ref.get(activeTurn)) !== null ||
+                scheduledWakeupsByNativeThread.has(source) ||
+                sessionCronNativeThreads.has(source) ||
+                ((yield* Ref.get(wakeBuffers)).get(source)?.messages.length ?? 0) > 0 ||
+                (yield* owedWakeTasksForNativeThread(source)).length > 0 ||
+                (yield* hasPendingBackgroundWorkForThread(providerThread, {
+                  includeSubagents: true,
+                }))
+              );
+            });
+            if (yield* sourceBusy) return null;
             const copyTranscript = yield* readTranscript(prepared.nativeThreadId);
-            if (sourceTranscript === undefined || copyTranscript === undefined) return null;
-            const planTail = (newUuid: () => string) =>
+            if (copyTranscript === undefined) return null;
+            const planTail = (sourceText: string, newUuid: () => string) =>
               claudePreparedCompactionTail({
-                source: sourceTranscript.text,
+                source: sourceText,
                 copy: copyTranscript.text,
                 sourceSessionId: source,
                 copySessionId: prepared.nativeThreadId,
                 cutPoint: prepared.cutPoint,
                 newUuid,
               });
-            const planned = planTail(() => "");
+            const openSource = yield* readTranscript(source);
+            if (openSource === undefined || planTail(openSource.text, () => "") === undefined) {
+              return null;
+            }
+            if (yield* sourceBusy) return null;
+            // Claude can still be writing the turn's last entries; only a closed source is whole.
+            yield* closeLiveQueryForNativeThread(source);
+            const sourceTranscript = yield* readTranscript(source);
+            if (sourceTranscript === undefined) return null;
+            const planned = planTail(sourceTranscript.text, () => "");
             if (planned === undefined) return null;
             const uuids = yield* Effect.forEach(planned, () => random.uuidV4());
             let nextUuid = 0;
-            const tail = planTail(() => uuids[nextUuid++]!);
+            const tail = planTail(sourceTranscript.text, () => uuids[nextUuid++]!);
             if (tail === undefined) return null;
-            // Nothing may land in the source after its tail was read.
-            yield* closeLiveQueryForNativeThread(source);
             if (tail.length > 0) {
               yield* fileSystem.writeFileString(
                 copyTranscript.path,
