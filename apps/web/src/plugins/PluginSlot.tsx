@@ -35,6 +35,12 @@ export class PluginErrorBoundary extends Component<
   }
 }
 
+/** Whether any plugin renders into `name`. */
+export function usePluginSlotPresent(name: PluginSlotName): boolean {
+  const entries = useSyncExternalStore(pluginSlotsStore.subscribe, pluginSlotsStore.get);
+  return entries.some((entry) => entry.slot === name);
+}
+
 export function PluginSlot({
   name,
   props,

@@ -1579,3 +1579,16 @@ export function threadGroupDestinations(input: {
       machines.size > 1 ? input.environmentLabel(destination.projectRef.environmentId) : null,
   }));
 }
+
+/**
+ * The threads list folds under a "Threads" header once a plugin adds a section above it, so the
+ * two can be shown or hidden alike. Searching always shows the results.
+ */
+export function resolveThreadsSection(input: {
+  readonly hasPluginSections: boolean;
+  readonly isSearching: boolean;
+  readonly collapsed: boolean;
+}): { readonly showHeader: boolean; readonly hidden: boolean } {
+  const showHeader = input.hasPluginSections && !input.isSearching;
+  return { showHeader, hidden: showHeader && input.collapsed };
+}
