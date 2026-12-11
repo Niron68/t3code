@@ -251,12 +251,19 @@ export function SettingsVoiceRouteScreen() {
   const status = !destination ? (
     <VoiceStatusRow
       label={gt`On-device transcription`}
-      description={transcriber === null ? gt`Not available on this device` : gt`Ready`}
+      description={
+        transcriber === "checking"
+          ? gt`Checking…`
+          : transcriber === null
+            ? gt`Not available on this device`
+            : gt`Ready`
+      }
     />
   ) : !hasEnvironmentVoiceCapture || !grantEnvironment ? null : destination.kind === "cloud" ? (
     <CloudVoiceStatus environment={grantEnvironment} active={destination} />
   ) : (
     <EnvironmentVoiceStatus
+      key={grantEnvironment.environmentId}
       environmentId={grantEnvironment.environmentId}
       label={grantEnvironment.label}
     />

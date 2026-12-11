@@ -4,6 +4,7 @@ import { m } from "~/i18n/messages";
 import {
   cancelEnvironmentSpeechModelDownload,
   downloadEnvironmentSpeechModel,
+  installEnvironmentSpeechModel,
   getEnvironmentSpeechModels,
   getEnvironmentSpeechStatus,
   linkEnvironmentSpeechModels,
@@ -36,6 +37,7 @@ import { createModelSelection, pickModelSelection } from "@t3tools/shared/model"
 import { resolveSpeechPostProcessingModelSelection } from "@t3tools/shared/serverSettings";
 import {
   cloudSpeechLanguages,
+  chooseSetupSpeechModel,
   recommendSpeechModels,
   speechModelDownloadPercent,
   type SpeechRecommendationRole,
@@ -121,7 +123,7 @@ import { CloudVoiceConfiguration, OpenRouterDictationModel } from "./CloudVoiceC
 import { ModelBenchmarks, orderSpeechLanguages } from "./SpeechModelComparison";
 import { languageLabel, SpeechLanguageSelect } from "./SpeechLanguageSelect";
 import { filterSpeechModels, type SpeechModelSort } from "./speechModelBrowser";
-import { AdvancedSettings } from "./AdvancedSettings";
+import { AdvancedSettings, useAdvancedSettingsOpen } from "./AdvancedSettings";
 import { ModelCatalogToolbar } from "./ModelCatalogToolbar";
 import {
   SETTINGS_PICKER_TRIGGER_CLASSNAME,
@@ -784,9 +786,10 @@ function SpeechModelMemoryRow({
   const [loadState, setLoadState] = useState<
     Extract<EnvironmentSpeechStatus, { supported: true }>["modelLoadState"] | null
   >();
+  const advancedOpen = useAdvancedSettingsOpen();
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- model memory changes on the environment while Advanced is open
   useEffect(() => {
-    if (controlsDisabled) return;
+    if (controlsDisabled || !advancedOpen) return;
     const controller = new AbortController();
     const { signal } = controller;
     let timer: number | undefined;
@@ -803,7 +806,7 @@ function SpeechModelMemoryRow({
       controller.abort();
       window.clearTimeout(timer);
     };
-  }, [controlsDisabled, prepared]);
+  }, [advancedOpen, controlsDisabled, prepared]);
 
   const description =
     loadState === "busy"
@@ -956,12 +959,16 @@ function SpeechEngineRows({
 /** One line on the model the destination uses, so the default view never needs the browser. */
 function SpeechModelSummaryRow({
   prepared,
+  language,
   catalog: { status, models, run, controlsDisabled, requestedDownload },
 }: {
   prepared: PreparedConnection;
+  /** The person's dictation language setting, which picks the model offered before any is chosen. */
+  language: string;
   catalog: VoiceModels;
 }) {
   const gt = useGT();
+  const [preferred] = useState(preferredSpeechLanguages);
   if (!status) return null;
   const title = gt({ context: "speech-to-text model setting" })`Model`;
   if (!status.supported)
@@ -971,8 +978,20 @@ function SpeechModelSummaryRow({
         description={gt`This environment can’t transcribe audio: ${{ reason: status.reason }}.`}
       />
     );
+  // With nothing installed, offer what first-use setup would: a model that hears their language.
+  const setupChoice =
+    status.state === "missing-model"
+      ? chooseSetupSpeechModel(models, {
+          selectedModelId: status.modelId,
+          intent: language,
+          preferred,
+          benchmarkTier: status.benchmarkTier,
+        })
+      : null;
   const listed =
-    models.find((model) => model.active) ?? models.find((model) => model.id === status.modelId);
+    models.find((model) => model.active) ??
+    setupChoice?.model ??
+    models.find((model) => model.id === status.modelId);
   const model = {
     id: listed?.id ?? status.modelId,
     name: listed?.name ?? status.model,
@@ -983,6 +1002,8 @@ function SpeechModelSummaryRow({
         ? "downloading"
         : (listed?.state ?? (status.state === "missing-model" ? "downloadable" : "installed")),
   };
+  // The offered model can already be on disk while the environment still points at a missing one.
+  const needsSelection = model.state === "installed" && listed !== undefined && !listed.active;
   const stateLabel =
     model.state === "verifying"
       ? gt`Verifying download…`
@@ -990,13 +1011,21 @@ function SpeechModelSummaryRow({
         ? gt`${{ percent: speechModelDownloadPercent(model.downloaded, model.size) }}% downloaded`
         : model.state === "downloadable"
           ? gt`Not downloaded`
-          : gt`Ready`;
+          : needsSelection
+            ? null
+            : gt`Ready`;
   return (
     <SettingsRow
       title={title}
       description={
         <span aria-live="polite">
-          {model.name} · {formatSize(model.size)} · <span>{stateLabel}</span>
+          {model.name} · {formatSize(model.size)}
+          {stateLabel ? (
+            <>
+              {" · "}
+              <span>{stateLabel}</span>
+            </>
+          ) : null}
         </span>
       }
       control={
@@ -1008,13 +1037,26 @@ function SpeechModelSummaryRow({
             onClick={() =>
               void run(
                 gt`Could not download the model`,
-                () => runEnvironmentSpeech(downloadEnvironmentSpeechModel(prepared, model.id)),
+                () => runEnvironmentSpeech(installEnvironmentSpeechModel(prepared, model.id)),
                 model.id,
               )
             }
           >
             <DownloadIcon />
             <T>Download</T>
+          </Button>
+        ) : needsSelection ? (
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={controlsDisabled}
+            onClick={() =>
+              void run(gt`Could not select the model`, () =>
+                runEnvironmentSpeech(selectEnvironmentSpeechModel(prepared, model.id)),
+              )
+            }
+          >
+            <T>Use model</T>
           </Button>
         ) : null
       }
@@ -1674,7 +1716,13 @@ export function VoiceSettingsPanel() {
             }
           />
         )}
-        {prepared ? <SpeechModelSummaryRow prepared={prepared} catalog={catalog} /> : null}
+        {prepared ? (
+          <SpeechModelSummaryRow
+            prepared={prepared}
+            language={settings.speechLanguage}
+            catalog={catalog}
+          />
+        ) : null}
         {!destination.cloudProvider && !destination.device && catalog.loading ? (
           <SettingsRow
             title={gt`Language`}
@@ -1740,7 +1788,7 @@ export function VoiceSettingsPanel() {
             />
           }
         />
-        <AdvancedSettings targetIds={advancedTargetIds}>
+        <AdvancedSettings targetIds={advancedTargetIds} keepsState>
           <AdvancedGroup id="voice-input" title={gt`Microphone`}>
             <SettingsRow
               {...setting("voice-microphone")}
