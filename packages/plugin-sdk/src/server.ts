@@ -19,6 +19,12 @@ export interface PluginMilestoneEvent {
   readonly [key: string]: unknown;
 }
 
+/** Who called a tool: the thread whose agent called it, when the call came from one. */
+export interface PluginToolCaller {
+  readonly threadId: string | null;
+  readonly environmentId: string | null;
+}
+
 /** An agent tool; agents reach it through `t3_plugin_tool_call`. */
 export interface PluginToolDefinition {
   /** Lowercase letters, digits and underscores. */
@@ -26,7 +32,7 @@ export interface PluginToolDefinition {
   readonly description: string;
   /** JSON Schema of the input, shown to agents. */
   readonly inputSchema?: unknown;
-  readonly handler: (input: unknown) => unknown;
+  readonly handler: (input: unknown, caller: PluginToolCaller) => unknown;
 }
 
 export interface PluginServerContext {

@@ -175,3 +175,31 @@ it.effect("installs a plugin from a folder, refuses a second copy, and uninstall
     }),
   ),
 );
+
+it.effect("callTool passes the caller to the tool handler", () =>
+  withPlugins(
+    {
+      "who/t3-plugin.json": JSON.stringify({ ...MANIFEST, id: "who", web: undefined }),
+      "who/server.mjs": `export default { setup(ctx) {
+        ctx.tools.add({ name: "whoami", description: "Echoes the caller.", handler: (_input, caller) => caller });
+      } };`,
+    },
+    () =>
+      Effect.gen(function* () {
+        const host = yield* PluginHost.PluginHost;
+        assert.deepStrictEqual(
+          yield* host.callTool({
+            plugin: "who",
+            name: "whoami",
+            input: {},
+            caller: { threadId: "t1", environmentId: "e1" },
+          }),
+          { threadId: "t1", environmentId: "e1" },
+        );
+        assert.deepStrictEqual(yield* host.callTool({ plugin: "who", name: "whoami", input: {} }), {
+          threadId: null,
+          environmentId: null,
+        });
+      }),
+  ),
+);

@@ -36,7 +36,11 @@ import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
-import type { PluginServerContext, PluginToolDefinition } from "@t3tools/plugin-sdk/server";
+import type {
+  PluginServerContext,
+  PluginToolCaller,
+  PluginToolDefinition,
+} from "@t3tools/plugin-sdk/server";
 
 import * as ServerConfig from "../config.ts";
 import * as MilestoneHub from "../milestones/MilestoneHub.ts";
@@ -99,6 +103,8 @@ export class PluginHost extends Context.Service<
       readonly plugin: string;
       readonly name: string;
       readonly input: unknown;
+      /** The thread whose agent called the tool, when the call came from one. */
+      readonly caller?: PluginToolCaller;
     }) => Effect.Effect<unknown, PluginError>;
   }
 >()("t3/plugins/PluginHost") {}
@@ -207,6 +213,8 @@ const fetchPlugin = async (root: string, source: string): Promise<string> => {
     throw error;
   }
 };
+
+const NO_CALLER: PluginToolCaller = { threadId: null, environmentId: null };
 
 const callWithDeadline = (pluginId: string, what: string, run: () => unknown) =>
   Effect.tryPromise({
@@ -677,7 +685,9 @@ const make = Effect.gen(function* () {
                   message: `It has no tool "${input.name}". List them with t3_plugin_tools_list.`,
                 }),
               )
-            : callWithDeadline(input.plugin, input.name, () => tool.handler(input.input));
+            : callWithDeadline(input.plugin, input.name, () =>
+                tool.handler(input.input, input.caller ?? NO_CALLER),
+              );
         }),
       ),
   } satisfies PluginHost["Service"];
