@@ -308,3 +308,50 @@ export async function createPluginThread(
   }
   return { environmentId: input.environmentId, threadId };
 }
+
+export function toSendInput(
+  message: string,
+  ctx: {
+    readonly threadId: ThreadId;
+    readonly messageId: MessageId;
+    readonly runtimeMode: RuntimeMode;
+    readonly interactionMode: "default" | "plan";
+  },
+): StartThreadTurnInput {
+  return {
+    threadId: ctx.threadId,
+    message: { messageId: ctx.messageId, role: "user", text: message, attachments: [] },
+    runtimeMode: ctx.runtimeMode,
+    interactionMode: ctx.interactionMode,
+    // After the running turn, if any; right away on an idle thread.
+    dispatchMode: "queue",
+  };
+}
+
+/** Sends a message to an existing thread, as the user would from its composer. */
+export async function sendPluginMessage(
+  input: { readonly environmentId: string; readonly threadId: string; readonly message: string },
+  deps: { readonly permitted?: (environmentId: EnvironmentId) => boolean } = {},
+): Promise<void> {
+  const environmentId = EnvironmentId.make(input.environmentId);
+  if (!(deps.permitted ?? hasLiveOperateGrant)(environmentId)) {
+    throw new Error("This connection has no permission to send messages.");
+  }
+  const shell = readThreadShells().find(
+    (thread) => thread.environmentId === input.environmentId && thread.id === input.threadId,
+  );
+  if (shell === undefined) throw new Error(`Unknown thread ${input.threadId}.`);
+  const result = await runAtomCommand(appAtomRegistry, threadEnvironment.startTurn, {
+    environmentId,
+    input: toSendInput(input.message, {
+      threadId: shell.id,
+      messageId: newMessageId(),
+      runtimeMode: shell.runtimeMode,
+      interactionMode: shell.interactionMode,
+    }),
+  });
+  if (result._tag === "Failure") {
+    const error = Cause.squash(result.cause);
+    throw new Error(error instanceof Error ? error.message : String(error));
+  }
+}

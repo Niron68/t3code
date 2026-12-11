@@ -1,4 +1,10 @@
 import {
+  pluginThreadActionsStore,
+  runPluginThreadAction,
+  withPluginThreadActions,
+} from "../plugins/threadActions";
+import { toPluginThread } from "../plugins/threadsApi";
+import {
   joinableGroups,
   openThreadGroupDialog,
   ungrouped,
@@ -146,34 +152,41 @@ export function useThreadActionMenu(input: {
     const isRegeneratingTitle = thread.titleRegeneration != null;
     const snoozePresets = resolveSnoozePresets(now, timestampFormat, threadRef.environmentId);
     const groups = joinableGroups([thread]);
-    const items = buildThreadActionMenuItems({
-      canOperate: readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope),
-      canTriage: threadTriagePermitted(threadRef.environmentId),
-      canFind: onFind !== undefined,
-      canRename: onStartRename !== undefined,
-      ...(groups ? { grouped: !!thread.group, groups } : {}),
-      branch: thread.branch ?? null,
-      projectFilter: null,
-      isPinned: thread.pinnedAt != null,
-      isSettled: supports.settlement && thread.settledOverride === "settled",
-      autoSettleEnabled: thread.autoSettleDisabledAt == null,
-      isSnoozed: supports.snooze && effectiveSnoozed(thread, { now: now.toISOString() }),
-      canSnoozeNow: canSnooze(thread, { now: now.toISOString() }),
-      isRegeneratingTitle,
-      isRunning: !threadRuntimeCanArchive(thread.runtime),
-      hasCompletedRun: canMarkLatestRunUnread(thread.latestRun),
-      supports,
-      snoozePresets,
-      canShareWithGuest,
-      canMoveWorkspace:
-        thread.lineage.relationshipToParent !== "subagent" &&
-        threadCanStartHandoff(thread.handoff) &&
-        readCanMoveThreadWorkspace(threadRef.environmentId),
-      canContinueElsewhere:
-        threadCanStartHandoff(thread.handoff) && readCanMoveThreads(threadRef.environmentId),
-      canTurnIntoProject: canTurnThreadIntoProject(threadRef),
-    });
+    const pluginThread = toPluginThread(thread);
+    const items = withPluginThreadActions(
+      buildThreadActionMenuItems({
+        canOperate: readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope),
+        canTriage: threadTriagePermitted(threadRef.environmentId),
+        canFind: onFind !== undefined,
+        canRename: onStartRename !== undefined,
+        ...(groups ? { grouped: !!thread.group, groups } : {}),
+        branch: thread.branch ?? null,
+        projectFilter: null,
+        isPinned: thread.pinnedAt != null,
+        isSettled: supports.settlement && thread.settledOverride === "settled",
+        autoSettleEnabled: thread.autoSettleDisabledAt == null,
+        isSnoozed: supports.snooze && effectiveSnoozed(thread, { now: now.toISOString() }),
+        canSnoozeNow: canSnooze(thread, { now: now.toISOString() }),
+        isRegeneratingTitle,
+        isRunning: !threadRuntimeCanArchive(thread.runtime),
+        hasCompletedRun: canMarkLatestRunUnread(thread.latestRun),
+        supports,
+        snoozePresets,
+        canShareWithGuest,
+        canMoveWorkspace:
+          thread.lineage.relationshipToParent !== "subagent" &&
+          threadCanStartHandoff(thread.handoff) &&
+          readCanMoveThreadWorkspace(threadRef.environmentId),
+        canContinueElsewhere:
+          threadCanStartHandoff(thread.handoff) && readCanMoveThreads(threadRef.environmentId),
+        canTurnIntoProject: canTurnThreadIntoProject(threadRef),
+      }),
+      pluginThreadActionsStore.get(),
+      pluginThread,
+    );
     const run = async (action: ThreadActionMenuId) => {
+      // Plugin entries run the plugin's own code; it checks what it needs itself.
+      if (runPluginThreadAction(action, pluginThread)) return;
       const api = readLocalApi();
       if (!api) return;
       if (

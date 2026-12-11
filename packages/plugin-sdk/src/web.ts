@@ -130,11 +130,30 @@ export interface PluginWebApi {
     ) => Promise<{ readonly environmentId: string; readonly threadId: string }>;
     /** True when `create` supports `send: false`; older builds would send the message instead. */
     readonly drafts?: boolean;
+    /**
+     * Sends a message to a thread as the user would: right away when it is idle, after the running
+     * turn otherwise.
+     */
+    readonly send?: (input: {
+      readonly environmentId: string;
+      readonly threadId: string;
+      readonly message: string;
+    }) => Promise<void>;
   };
   readonly projects: {
     readonly list: () => ReadonlyArray<PluginProject>;
     readonly subscribe: (listener: (projects: ReadonlyArray<PluginProject>) => void) => () => void;
     readonly useProjects: () => ReadonlyArray<PluginProject>;
+  };
+  /** Entries in a thread's actions menu (its header menu and its row's right-click menu). */
+  readonly threadActions?: {
+    /** `when` decides per thread, synchronously, when the menu opens. Returns a function that removes it. */
+    readonly add: (action: {
+      readonly id: string;
+      readonly label: string;
+      readonly when?: (thread: PluginThread) => boolean;
+      readonly run: (thread: PluginThread) => unknown;
+    }) => () => void;
   };
   /** Values kept on this device for this plugin (JSON, in localStorage). */
   readonly storage: {

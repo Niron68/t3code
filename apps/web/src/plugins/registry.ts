@@ -25,7 +25,7 @@ export interface ActivePlugin {
   readonly error?: string | undefined;
 }
 
-function createStore<T>(initial: T) {
+export function createStore<T>(initial: T) {
   let value = initial;
   const listeners = new Set<() => void>();
   return {

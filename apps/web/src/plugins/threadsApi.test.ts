@@ -10,6 +10,7 @@ import {
   toPluginProject,
   toPluginThread,
   toLaunchIdleInput,
+  toSendInput,
   toStartTurnInput,
   toWorkspaceStrategy,
 } from "./threadsApi";
@@ -254,5 +255,24 @@ describe("toLaunchIdleInput", () => {
       workspaceStrategy: { type: "existing_worktree", worktreePath: "/w", branch: "b" },
     });
     expect(input).not.toHaveProperty("initialMessage");
+  });
+});
+
+describe("toSendInput", () => {
+  it("queues the message on the thread with its own modes", () => {
+    const input = toSendInput("Request review", {
+      threadId: "thread-1",
+      messageId: "message-1",
+      runtimeMode: "approval-required",
+      interactionMode: "default",
+    } as never);
+    expect(input).toMatchObject({
+      threadId: "thread-1",
+      message: { messageId: "message-1", role: "user", text: "Request review", attachments: [] },
+      runtimeMode: "approval-required",
+      interactionMode: "default",
+      dispatchMode: "queue",
+    });
+    expect(input.bootstrap).toBeUndefined();
   });
 });

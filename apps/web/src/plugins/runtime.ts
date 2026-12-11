@@ -18,8 +18,10 @@ import {
 } from "./registry";
 import type { AppRouter } from "../router";
 import { pluginUi } from "./pluginUi";
+import { addPluginThreadAction } from "./threadActions";
 import {
   createPluginThread,
+  sendPluginMessage,
   listPluginProjects,
   listPluginThreads,
   makePluginStorage,
@@ -93,6 +95,7 @@ function makeApi(plugin: StoredPlugin, router: AppRouter): PluginWebApi {
       useActive: usePluginActiveThread,
       create: (input) => createPluginThread(input),
       drafts: true,
+      send: (input) => sendPluginMessage(input),
     },
     projects: {
       list: listPluginProjects,
@@ -100,6 +103,9 @@ function makeApi(plugin: StoredPlugin, router: AppRouter): PluginWebApi {
       useProjects: usePluginProjects,
     },
     storage: makePluginStorage(plugin.pluginId),
+    threadActions: {
+      add: (action) => addPluginThreadAction({ ...action, pluginId: plugin.pluginId }),
+    },
     slots: {
       add: (slot, component) => addPluginSlot({ pluginId: plugin.pluginId, slot, component }),
     },
