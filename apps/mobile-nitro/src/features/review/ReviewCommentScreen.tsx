@@ -192,6 +192,7 @@ export function ReviewCommentScreen() {
           </View>
           <View layout={{ flex: 1 }}>
             <PrimaryButton
+              tone="primary"
               label={m(msg({ context: "verb, submit button" })`Comment`)}
               enabled={canSubmit}
               onPress={submit}
