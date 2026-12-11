@@ -369,7 +369,9 @@ function renderOpenCodeCompactionTail(messages: ReadonlyArray<OpenCodeMessageWit
           }
           break;
         case "file":
-          lines.push(`${speaker} attached ${part.filename ?? part.url} (${part.mime})`);
+          lines.push(
+            `${speaker} attached ${part.filename ?? (part.url.startsWith("data:") ? "a file" : part.url)} (${part.mime})`,
+          );
           break;
         case "subtask":
           lines.push(`User asked the ${part.agent} agent: ${part.prompt}`);
@@ -4202,6 +4204,14 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
               );
             }
             const copy = yield* readSession(prepared.nativeThreadId);
+            // A message the source gained since the tail was read would be lost by the switch.
+            const sourceNow = yield* readMessages(sourceId);
+            if (
+              sourceNow.length !== sourceMessages.length ||
+              sourceNow.some((message, index) => message.info.id !== sourceMessages[index]?.info.id)
+            ) {
+              return null;
+            }
             const moved = {
               ...providerThread,
               nativeThreadRef: { ...sourceRef, nativeId: prepared.nativeThreadId },
