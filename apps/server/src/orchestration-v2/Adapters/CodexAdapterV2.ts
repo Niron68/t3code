@@ -8697,24 +8697,26 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               config === undefined ? undefined : codexMcpServerNames(config.mcp_servers);
             const pinned = pinnedMcpServers.get(threadId);
             const loadedWith = asyncCompactionLoadedWith.get(threadId);
+            // A failed config read cannot show a removed server, but a changed flag still reloads.
             if (
-              mcpServerNames !== undefined &&
-              ((pinned !== undefined &&
+              (mcpServerNames !== undefined &&
+                pinned !== undefined &&
                 [...pinned].some((name) => !mcpServerNames.all.includes(name))) ||
-                (loadedWith !== undefined && loadedWith !== (yield* backgroundCompactionEnabled)))
+              (loadedWith !== undefined && loadedWith !== (yield* backgroundCompactionEnabled))
             ) {
               // Only a fresh load drops the removed server's override or changes async compaction.
               // Like withLoadedThread, resume with the thread's saved model and cwd.
               yield* unsubscribeNativeThread(threadId);
               pinnedMcpServers.delete(threadId);
               const asyncCompaction = yield* backgroundCompactionEnabled;
-              yield* resumeNativeThread(threadId, mcpServerNames, {
+              const loadServerNames = mcpServerNames ?? NO_CODEX_MCP_SERVER_NAMES;
+              yield* resumeNativeThread(threadId, loadServerNames, {
                 excludeTurns: true,
                 ...codexThreadRuntimeParams({
                   backgroundCompaction: asyncCompaction,
                   threadId: turnInput.threadId,
                   mcpSession,
-                  mcpServerNames,
+                  mcpServerNames: loadServerNames,
                   reasoningEffort: codexReasoningEffort(models, turnInput.modelSelection),
                 }),
               }).pipe(withAppServerDeadline("thread/resume"));

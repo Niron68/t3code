@@ -745,8 +745,14 @@ export const layer: Layer.Layer<
         Effect.orElseSucceed(() => false),
       );
       if (!enabled) {
-        if (yield* backgroundCompactions.take(compaction)) {
-          yield* backgroundCompactions.release(compaction);
+        const taken = yield* Effect.uninterruptible(
+          backgroundCompactions
+            .take(compaction)
+            .pipe(
+              Effect.tap((ok) => (ok ? backgroundCompactions.release(compaction) : Effect.void)),
+            ),
+        );
+        if (taken) {
           yield* discard;
           yield* Effect.logInfo(
             "background compaction turned off, compacting as before",
@@ -755,18 +761,46 @@ export const layer: Layer.Layer<
         }
         return "unused" as const;
       }
+      // A delivery still pending on the source is settled by a turn on the source; moving now
+      // would leave it there and send its history again. Kept for a later turn.
+      const sourceNativeId = providerThread.nativeThreadRef?.nativeId;
+      if (
+        input.projection.contextHandoffs.some(
+          (handoff) =>
+            handoff.toProviderThreadId === providerThread.id &&
+            handoff.delivery?.status === "pending" &&
+            handoff.delivery.nativeThreadId === sourceNativeId,
+        )
+      ) {
+        return "unused" as const;
+      }
       const matches = backgroundCompactionMatches(compaction, { providerThread, run });
+      // The turn-start projection holds only this run's items; earlier compactions bound growth.
+      const compactions = matches
+        ? yield* projectionStore
+            .getThreadRecords(run.threadId, ["turnItems"], {
+              turnItemTypes: ["compaction"],
+              turnItemStatuses: ["completed"],
+            })
+            .pipe(
+              Effect.map((records) => records.turnItems),
+              Effect.orElseSucceed(() => input.projection.turnItems),
+            )
+        : [];
       const reason = matches
         ? backgroundCompactionApplyReason({
             compaction,
             message: input.message,
-            usageByRun: providerThreadUsageByRun(input.projection, providerThread.id, run.ordinal),
+            usageByRun: providerThreadUsageByRun(
+              { ...input.projection, turnItems: compactions },
+              providerThread.id,
+              run.ordinal,
+            ),
             sessionThreshold: input.sessionThreshold,
           })
         : null;
       // Kept for a later turn only while it still fits the session and nothing asked to compact.
       if (reason === null && matches && input.message !== "compaction") return "unused" as const;
-      if (!(yield* backgroundCompactions.take(compaction))) return "unused" as const;
       const stale = Effect.gen(function* () {
         yield* discard;
         yield* Effect.logInfo("background compaction stale, compacting as before", logContext);
@@ -782,7 +816,7 @@ export const layer: Layer.Layer<
           }),
         ),
       );
-      return yield* Effect.gen(function* () {
+      const applyTaken = Effect.gen(function* () {
         if (reason === null || reason === "does_not_fit") return yield* stale;
         const applied = yield* input
           .applyPreparedCompaction({
@@ -928,7 +962,21 @@ export const layer: Layer.Layer<
           committed: written.committed,
         });
         return written.committed ? ("switched" as const) : ("stopped" as const);
-      }).pipe(Effect.ensuring(backgroundCompactions.release(compaction)));
+      });
+      // Taken and its release installed with no interruption point between them.
+      return yield* Effect.uninterruptibleMask((restore) =>
+        backgroundCompactions
+          .take(compaction)
+          .pipe(
+            Effect.flatMap((taken) =>
+              taken
+                ? restore(applyTaken).pipe(
+                    Effect.ensuring(backgroundCompactions.release(compaction)),
+                  )
+                : Effect.succeed("unused" as const),
+            ),
+          ),
+      );
     });
 
     const start = Effect.fn("orchestrationV2.providerTurnStart.start")(function* (
