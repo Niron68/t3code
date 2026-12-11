@@ -361,13 +361,14 @@ function EnvironmentVoiceStatus(props: {
   const [requested, setRequested] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const pending = models.find((model) => isDownloading(model) || model.id === requested);
+  const polling = pending !== undefined || requested !== null;
 
   // The environment reports download progress only when asked, so poll while one runs.
   useEffect(() => {
-    if (!pending) return;
+    if (!polling) return;
     const timer = setInterval(refreshModels, 1_000);
     return () => clearInterval(timer);
-  }, [pending, refreshModels]);
+  }, [polling, refreshModels]);
 
   if (!connection || !status || !status.supported) {
     return (
@@ -439,11 +440,10 @@ function EnvironmentVoiceStatus(props: {
       </>
     );
   }
-  // An install that finished elsewhere shows in the list before the status is asked again.
+  // The polled list sees a model chosen elsewhere before the status is asked again.
   const active =
-    status.state !== "missing-model"
-      ? status.model
-      : models.find((model) => model.active && model.state === "installed")?.name;
+    models.find((model) => model.active && model.state === "installed")?.name ??
+    (status.state !== "missing-model" ? status.model : undefined);
   if (active !== undefined) {
     return (
       <GroupedRow
@@ -473,7 +473,11 @@ function EnvironmentVoiceStatus(props: {
         selectedModelId={status.modelId}
         benchmarkTier={status.benchmarkTier}
         locale={locale}
-        onDownload={(modelId) => void run(installVoiceModel, modelId)}
+        disabled={requested !== null}
+        // One install at a time; Cancel still has to get through while it runs.
+        onDownload={(modelId) => {
+          if (requested === null) void run(installVoiceModel, modelId);
+        }}
         onOpenModels={props.onOpenModels}
       />
       {errorNote}
@@ -487,6 +491,7 @@ function RecommendedModelRows(props: {
   readonly selectedModelId: string;
   readonly benchmarkTier: SpeechBenchmarkTier;
   readonly locale: string;
+  readonly disabled: boolean;
   readonly onDownload: (modelId: string) => void;
   readonly onOpenModels: () => void;
 }) {
@@ -533,6 +538,7 @@ function RecommendedModelRows(props: {
         icon="arrow.down.circle"
         title={m(msg({ context: "verb" })`Download`)}
         confirmTitle={m(msg`Download ${{ size }} and use it for transcription?`)}
+        disabled={props.disabled}
         onConfirm={() => props.onDownload(choice.model.id)}
       />
     </>
@@ -704,6 +710,7 @@ export function VoiceScreen() {
       ) : (
         <GroupedSection>
           <EnvironmentVoiceStatus
+            key={grantEnvironmentId}
             environmentId={grantEnvironmentId}
             label={grantLabel}
             onOpenModels={() =>
@@ -1259,7 +1266,7 @@ export function CloudVoiceScreen() {
               >
                 <Text
                   fontSize={13}
-                  color={sourceId === null ? theme.primaryForeground : theme.foreground}
+                  color={sourceId === null ? theme.primaryForeground : theme.muted}
                 >
                   {m(msg({ context: "enter the secret value directly" })`Value`)}
                 </Text>
@@ -1279,7 +1286,7 @@ export function CloudVoiceScreen() {
                 >
                   <Text
                     fontSize={13}
-                    color={sourceId === candidate.id ? theme.primaryForeground : theme.foreground}
+                    color={sourceId === candidate.id ? theme.primaryForeground : theme.muted}
                   >
                     {candidate.label}
                   </Text>
