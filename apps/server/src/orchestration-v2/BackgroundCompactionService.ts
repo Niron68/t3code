@@ -334,7 +334,7 @@ export const make = Effect.gen(function* () {
       return Option.isSome(session) && session.value.applyPreparedCompaction === undefined;
     });
     const drop = Effect.fnUntraced(function* (
-      predicate: (source: BackgroundCompactionSource) => boolean,
+      predicate: (source: BackgroundCompactionSource | BackgroundCompactionStart) => boolean,
       reason: string,
       event?: OrchestrationV2DomainEvent,
     ) {
