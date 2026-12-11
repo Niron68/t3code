@@ -1,0 +1,252 @@
+import { useAtomValue } from "@effect/atom-react";
+import type { PluginSummary } from "@t3tools/contracts";
+import { T, useGT, Var } from "gt-react";
+import { RefreshCwIcon, RotateCcwIcon } from "lucide-react";
+import { useState, useSyncExternalStore } from "react";
+
+import { activePluginsStore } from "../../plugins/registry";
+import { pluginsGetWebBundle, pluginsListQuery, requestPluginRpc } from "../../plugins/rpc";
+import {
+  deleteStoredPlugin,
+  type StoredPlugin,
+  storedPluginKey,
+  storedPluginsStore,
+  writeStoredPlugin,
+} from "../../plugins/storage";
+import { localEnvironmentIdAtom } from "../../state/primaryEnvironment";
+import { useEnvironmentQuery } from "../../state/query";
+import { Button } from "../ui/button";
+import { Switch } from "../ui/switch";
+import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
+
+const shortHash = (hash: string | null | undefined) => (hash ? hash.slice(0, 8) : "none");
+
+/** Runs `work`, returning its error message, or null when it succeeded. */
+const settle = (work: () => Promise<void>): Promise<string | null> =>
+  work().then(
+    () => null,
+    (error: unknown) => (error instanceof Error ? error.message : String(error)),
+  );
+
+/** Stores the server's current bundle for this plugin, keeping the person's choices. */
+async function storeBundle(
+  environmentId: string,
+  plugin: PluginSummary,
+  choices: Pick<StoredPlugin, "enabled" | "autoUpdate">,
+): Promise<void> {
+  const bundle = await requestPluginRpc(pluginsGetWebBundle, environmentId, { id: plugin.id });
+  await writeStoredPlugin({
+    key: storedPluginKey(environmentId, plugin.id),
+    environmentId,
+    pluginId: plugin.id,
+    name: plugin.name,
+    version: plugin.version,
+    hash: bundle.hash,
+    code: bundle.code,
+    ...choices,
+  });
+}
+
+export function PluginsSettingsPanel() {
+  const gt = useGT();
+  const environmentId = useAtomValue(localEnvironmentIdAtom);
+  const query = useEnvironmentQuery(
+    environmentId === null ? null : pluginsListQuery({ environmentId, input: {} }),
+  );
+  const stored = useSyncExternalStore(storedPluginsStore.subscribe, storedPluginsStore.get);
+  const active = useSyncExternalStore(activePluginsStore.subscribe, activePluginsStore.get);
+  const [reloadNeeded, setReloadNeeded] = useState(false);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+
+  const run = async (key: string, work: () => Promise<void>) => {
+    setBusy(key);
+    setActionError(null);
+    const error = await settle(work);
+    if (error === null) setReloadNeeded(true);
+    else setActionError(error);
+    setBusy(null);
+    query.refresh();
+  };
+
+  const plugins = query.data?.plugins ?? [];
+  const storedByKey = new Map(stored.map((entry) => [entry.key, entry]));
+  const orphaned = stored.filter(
+    (entry) =>
+      entry.environmentId !== environmentId ||
+      (query.data !== null && !plugins.some((plugin) => plugin.id === entry.pluginId)),
+  );
+
+  return (
+    <SettingsPageContainer>
+      <SettingsSection
+        title={gt`Plugins`}
+        description={
+          <T>
+            Plugins live in <code>~/.t3/plugins/&lt;id&gt;/</code> on a server. Their server code
+            runs there as soon as it is installed. Their interface code runs in this window, with
+            full access to T3 Code, only once you enable it here, and only the version you enabled.
+          </T>
+        }
+        headerAction={
+          <div className="flex items-center gap-1.5">
+            {reloadNeeded ? (
+              <Button size="xs" onClick={() => window.location.reload()}>
+                <RotateCcwIcon />
+                <T>Reload to apply</T>
+              </Button>
+            ) : null}
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              aria-label={gt`Refresh plugins`}
+              onClick={query.refresh}
+            >
+              <RefreshCwIcon />
+            </Button>
+          </div>
+        }
+      >
+        {environmentId === null ? (
+          <SettingsRow title={gt`This device has no local T3 Code server.`} />
+        ) : query.data === null && query.error !== null ? (
+          <SettingsRow title={gt`Could not list plugins`} description={query.error} />
+        ) : query.data === null ? (
+          <SettingsRow title={gt`Loading plugins…`} />
+        ) : plugins.length === 0 ? (
+          <SettingsRow
+            title={gt`No plugins installed`}
+            description={gt`Add a folder with a t3-plugin.json to ~/.t3/plugins on this machine, then refresh.`}
+          />
+        ) : (
+          plugins.map((plugin) => {
+            const key = storedPluginKey(environmentId, plugin.id);
+            const entry = storedByKey.get(key);
+            const enabled = entry?.enabled === true;
+            const outdated =
+              entry !== undefined && plugin.webHash !== null && entry.hash !== plugin.webHash;
+            const state = active.find((candidate) => candidate.key === key);
+            const details = [
+              `v${plugin.version}`,
+              gt`server: ${{ status: plugin.serverStatus }}`,
+              plugin.webHash === null
+                ? gt`no interface code`
+                : gt`interface ${{ hash: shortHash(plugin.webHash) }}`,
+              state?.status === "active" ? gt`running in this window` : null,
+              plugin.methods.length > 0
+                ? gt`methods: ${{ methods: plugin.methods.join(", ") }}`
+                : null,
+            ].filter(Boolean);
+            return (
+              <SettingsRow
+                key={plugin.id}
+                title={plugin.name}
+                description={
+                  <span className="flex flex-col gap-0.5">
+                    {plugin.description ? <span>{plugin.description}</span> : null}
+                    <span className="text-muted-foreground/80">{details.join(" · ")}</span>
+                    {plugin.error ? <span className="text-destructive">{plugin.error}</span> : null}
+                    {state?.status === "error" ? (
+                      <span className="text-destructive">
+                        <T>
+                          In this window: <Var>{state.error}</Var>
+                        </T>
+                      </span>
+                    ) : null}
+                    {outdated ? (
+                      <span className="text-warning-foreground">
+                        <T>
+                          The server has version <Var>{shortHash(plugin.webHash)}</Var>; you enabled{" "}
+                          <Var>{shortHash(entry?.hash)}</Var>.
+                        </T>
+                      </span>
+                    ) : null}
+                  </span>
+                }
+                control={
+                  plugin.webHash === null ? undefined : (
+                    <div className="flex items-center gap-2">
+                      {outdated ? (
+                        <Button
+                          size="xs"
+                          variant="outline"
+                          disabled={busy !== null}
+                          onClick={() =>
+                            void run(key, () =>
+                              storeBundle(environmentId, plugin, {
+                                enabled,
+                                autoUpdate: entry?.autoUpdate ?? false,
+                              }),
+                            )
+                          }
+                        >
+                          <T>Update</T>
+                        </Button>
+                      ) : null}
+                      {enabled && entry ? (
+                        <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                          <Switch
+                            size="sm"
+                            checked={entry.autoUpdate}
+                            disabled={busy !== null}
+                            onCheckedChange={(autoUpdate) =>
+                              void run(key, () => writeStoredPlugin({ ...entry, autoUpdate }))
+                            }
+                          />
+                          <T>Auto-update</T>
+                        </label>
+                      ) : null}
+                      <Switch
+                        aria-label={gt`Enable ${{ name: plugin.name }} in this window`}
+                        checked={enabled}
+                        disabled={busy !== null}
+                        onCheckedChange={(next) =>
+                          void run(key, () =>
+                            next
+                              ? storeBundle(environmentId, plugin, {
+                                  enabled: true,
+                                  autoUpdate: entry?.autoUpdate ?? false,
+                                })
+                              : deleteStoredPlugin(key),
+                          )
+                        }
+                      />
+                    </div>
+                  )
+                }
+              />
+            );
+          })
+        )}
+        {actionError ? (
+          <SettingsRow title={gt`That did not work`} description={actionError} />
+        ) : null}
+      </SettingsSection>
+
+      {orphaned.length > 0 ? (
+        <SettingsSection
+          title={gt`Enabled from elsewhere`}
+          description={gt`Plugins this device runs that this server does not list: from another environment, or removed since.`}
+        >
+          {orphaned.map((entry) => (
+            <SettingsRow
+              key={entry.key}
+              title={entry.name}
+              description={`v${entry.version} · ${shortHash(entry.hash)} · ${entry.environmentId}`}
+              control={
+                <Button
+                  size="xs"
+                  variant="destructive-outline"
+                  disabled={busy !== null}
+                  onClick={() => void run(entry.key, () => deleteStoredPlugin(entry.key))}
+                >
+                  <T>Remove</T>
+                </Button>
+              }
+            />
+          ))}
+        </SettingsSection>
+      ) : null}
+    </SettingsPageContainer>
+  );
+}

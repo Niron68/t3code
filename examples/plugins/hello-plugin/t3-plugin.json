@@ -1,0 +1,9 @@
+{
+  "id": "hello-plugin",
+  "name": "Hello Plugin",
+  "version": "0.1.0",
+  "description": "Example plugin: a palette command, a server method, a milestone hook, a component override and some CSS.",
+  "apiVersion": 1,
+  "server": "server.mjs",
+  "web": "web.js"
+}

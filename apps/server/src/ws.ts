@@ -151,6 +151,7 @@ import * as CheckpointDiffQuery from "./checkpointing/CheckpointDiffQuery.ts";
 import * as NativeChildWorkQuery from "./orchestration-v2/NativeChildWorkQuery.ts";
 import * as ServerConfig from "./config.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
+import * as PluginHost from "./plugins/PluginHost.ts";
 import * as Keybindings from "./keybindings.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
 import * as ThreadManagementService from "./orchestration-v2/ThreadManagementService.ts";
@@ -2158,6 +2159,7 @@ export const layerWsRpc = (
       const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
       const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
       const taskFolders = yield* TaskFolders.TaskFolders;
+      const pluginHost = yield* PluginHost.PluginHost;
       const layoutCommandApprovalWrites =
         yield* LayoutCommandApprovalWrites.LayoutCommandApprovalWrites;
       const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
@@ -4058,6 +4060,9 @@ export const layerWsRpc = (
         [WS_METHODS.workspaceAddTaskFolderRepository]: (input) => taskFolders.addRepository(input),
         [WS_METHODS.workspaceLayoutCommands]: (input) =>
           taskFolders.layoutCommands(input.projectId),
+        [WS_METHODS.pluginsList]: () => pluginHost.list,
+        [WS_METHODS.pluginsGetWebBundle]: (input) => pluginHost.getWebBundle(input.id),
+        [WS_METHODS.pluginsCall]: (input) => pluginHost.call(input),
         // The one place an approval is recorded: a person's client session, behind the scope.
         [WS_METHODS.workspaceApproveLayoutCommands]: (input) =>
           Effect.forEach(
