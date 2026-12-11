@@ -82,6 +82,7 @@ import {
 } from "./mcpInjection.ts";
 import {
   PI_FILE_CHANGE_TOOLS,
+  PI_T3_COMPACTION_POINT_COMMAND,
   PI_T3_COMPACTION_POINT_STATUS,
   PI_T3_PREPARED_COMPACTION_COMMAND,
   PI_T3_SERVICE_TIER_COMMAND,
@@ -3205,7 +3206,8 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           if (copyUnsupportedModels.has(modelKey)) {
             return yield* protocolError(`Pi cannot load ${modelKey} without extensions`);
           }
-          return yield* Effect.gen(function* () {
+          let handed = false;
+          const helper = Effect.gen(function* () {
             const dir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-pi-compaction-" });
             // Complete lines only: Pi repairs a torn last line by appending to the file it reads.
             const bytes = yield* fileSystem.readFile(sessionFile);
@@ -3270,6 +3272,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             if (!(yield* backgroundCompactionEnabled)) {
               return yield* protocolError("Background compaction turned off");
             }
+            handed = true;
             yield* handPreparedCompaction({
               sessionFile,
               leafId,
@@ -3291,6 +3294,17 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             Effect.scoped,
             Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
           );
+          // In the live session's scope, so closing the session also stops the copy's Pi.
+          const fiber = yield* helper.pipe(Effect.forkIn(scope));
+          return yield* Fiber.join(fiber).pipe(
+            Effect.onInterrupt(() => Fiber.interrupt(fiber)),
+            // A summary the live Pi may hold must not outlive a prepare that did not return it.
+            Effect.onExit((exit) =>
+              Exit.isSuccess(exit) || !handed
+                ? Effect.void
+                : handPreparedCompaction(undefined).pipe(Effect.ignore),
+            ),
+          );
         },
         (effect) =>
           effect.pipe(
@@ -3307,12 +3321,9 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
       );
 
       const discardPreparedCompaction = Effect.fn("PiAdapter.discardPreparedCompaction")(
-        function* (prepared: ProviderAdapter.ProviderAdapterV2PreparedCompaction) {
-          if (
-            closed ||
-            threadState?.providerThread.nativeThreadRef?.nativeId !== prepared.sourceNativeThreadId
-          )
-            return;
+        // Clears whatever the live Pi holds, even after a switch, so it cannot surface on a switch back.
+        function* (_prepared: ProviderAdapter.ProviderAdapterV2PreparedCompaction) {
+          if (closed) return;
           yield* handPreparedCompaction(undefined);
         },
         (effect) => Effect.ignore(effect),
@@ -3714,6 +3725,10 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             return yield* protocolError("T3 Code's Pi extension did not apply the service tier");
           }
           serviceTierMayBeSet = serviceTier !== null;
+        }
+        // Each turn, so a setting turned on mid-session or a reloaded extension reports too.
+        if (yield* backgroundCompactionEnabled) {
+          yield* request({ type: "prompt", message: `/${PI_T3_COMPACTION_POINT_COMMAND}` });
         }
       });
 

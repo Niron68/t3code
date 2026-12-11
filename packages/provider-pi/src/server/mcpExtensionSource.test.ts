@@ -8,6 +8,7 @@ import { assert, describe, it } from "@effect/vitest";
 import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t3tools/provider-core/server/runtimeInstructions";
 
 import {
+  PI_T3_COMPACTION_POINT_COMMAND,
   PI_T3_COMPACTION_POINT_STATUS,
   PI_T3_MCP_EXTENSION_SOURCE,
   PI_T3_PREPARED_COMPACTION_COMMAND,
@@ -751,15 +752,18 @@ describe("Pi background compaction", () => {
   it("reports where Pi compacts for the current model", async () => {
     const big = { provider: "openai", id: "big", contextWindow: 500_000 };
     const reported = async (settings: Record<string, unknown> | undefined) => {
-      const { handlers } = await load(settings);
+      const { handlers, commands } = await load(settings);
       const statuses: Array<[string, string | undefined]> = [];
-      handlers.get("agent_start")!(
-        {},
-        {
-          model: big,
-          ui: { setStatus: (key: string, text?: string) => statuses.push([key, text]) },
-        },
-      );
+      const ctx = {
+        model: big,
+        ui: { setStatus: (key: string, text?: string) => statuses.push([key, text]) },
+      };
+      // Silent until T3 asks, so a session with background compaction off sees nothing new.
+      handlers.get("agent_start")!({}, ctx);
+      assert.deepEqual(statuses, []);
+      await (
+        commands.get(PI_T3_COMPACTION_POINT_COMMAND) as (args: string, ctx: unknown) => unknown
+      )("", ctx);
       // A native /model or an extension switching models mid-session moves the point.
       handlers.get("model_select")!(
         { model: { provider: "openai", id: "small", contextWindow: 32_000 } },

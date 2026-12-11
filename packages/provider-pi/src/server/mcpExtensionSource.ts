@@ -20,6 +20,8 @@ export const PI_T3_PREPARED_COMPACTION_COMMAND = "t3-prepared-compaction";
 // Pi reports no compaction settings over RPC, so the extension reports its model's compaction
 // point as this status whenever a turn starts or the model changes.
 export const PI_T3_COMPACTION_POINT_STATUS = "t3-compaction-point";
+// Turns that status on; T3 sends it before each turn while background compaction is on.
+export const PI_T3_COMPACTION_POINT_COMMAND = "t3-compaction-point";
 // Pi's built-in compaction.reserveTokens.
 const PI_DEFAULT_COMPACTION_RESERVE_TOKENS = 16_384;
 // Anthropic models with fast mode (the \`speed\` field, no beta header); Pi's catalog lists no tiers for them.
@@ -52,6 +54,7 @@ const PULL_REQUEST_LINKING_INSTRUCTIONS = ${JSON.stringify(PULL_REQUEST_LINKING_
 const SERVICE_TIER_COMMAND = ${JSON.stringify(PI_T3_SERVICE_TIER_COMMAND)};
 const PREPARED_COMPACTION_COMMAND = ${JSON.stringify(PI_T3_PREPARED_COMPACTION_COMMAND)};
 const COMPACTION_POINT_STATUS = ${JSON.stringify(PI_T3_COMPACTION_POINT_STATUS)};
+const COMPACTION_POINT_COMMAND = ${JSON.stringify(PI_T3_COMPACTION_POINT_COMMAND)};
 const DEFAULT_COMPACTION_RESERVE_TOKENS = ${PI_DEFAULT_COMPACTION_RESERVE_TOKENS};
 const ANTHROPIC_FAST_MODE_MODELS = new Set(${JSON.stringify(PI_ANTHROPIC_FAST_MODE_MODELS)});
 const PI_SKILL_MENTION_PATTERN = new RegExp(${JSON.stringify(String.raw`(?<=(?:^|\s|${SCRIPT_PUNCTUATION.source})[*~]*)\p{Sc}((?:(?!${SCRIPT_PUNCTUATION.source})\S)+)`)}, "gu");
@@ -406,7 +409,10 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     },
   });
 
+  // Off until T3 asks, so the status exists only while background compaction is on.
+  let reportsCompactionPoint = false;
   const reportCompactionPoint = (model, ctx) => {
+    if (!reportsCompactionPoint) return;
     const settings = typeof pi.getSettings === "function" ? pi.getSettings() : undefined;
     const compaction = settings?.compaction ?? {};
     const key = model === undefined ? undefined : model.provider + "/" + model.id;
@@ -422,6 +428,13 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   };
   pi.on("agent_start", (_event, ctx) => reportCompactionPoint(ctx.model, ctx));
   pi.on("model_select", (event, ctx) => reportCompactionPoint(event.model, ctx));
+  pi.registerCommand(COMPACTION_POINT_COMMAND, {
+    description: "Report where Pi compacts, for T3 Code's background compaction",
+    handler: async (_args, ctx) => {
+      reportsCompactionPoint = true;
+      reportCompactionPoint(ctx.model, ctx);
+    },
+  });
 
   // A compaction T3 ran on a copy of this session while it worked. Pi keeps every entry from
   // firstKeptEntryId on, so it is used only while the copy's cut and last entry are still on the
