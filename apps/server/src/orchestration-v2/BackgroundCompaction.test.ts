@@ -409,4 +409,28 @@ describe("BackgroundCompactions", () => {
       expect(yield* compactions.has(providerThreadId)).toBe(false);
     }).pipe(Effect.provide(BackgroundCompactionService.layer)),
   );
+
+  it.effect("never commits a compaction dropped while it was being applied", () =>
+    Effect.gen(function* () {
+      const compactions = yield* BackgroundCompactionService.BackgroundCompactions;
+      const ready = () =>
+        Effect.gen(function* () {
+          expect(yield* compactions.begin(source)).toBe(true);
+          expect(yield* compactions.finish(source, compaction.prepared)).toBe(true);
+          return (yield* compactions.ready(providerThreadId))!;
+        });
+      const kept = yield* ready();
+      expect(yield* compactions.take(kept)).toBe(true);
+      // Still held, so no second copy is prepared beside it.
+      expect(yield* compactions.has(providerThreadId)).toBe(true);
+      expect(yield* compactions.release(kept)).toBe(true);
+
+      // Turning the flag off and on again while it applies still drops it.
+      const invalidated = yield* ready();
+      expect(yield* compactions.take(invalidated)).toBe(true);
+      yield* compactions.dropWhere(() => true);
+      expect(yield* compactions.begin(source)).toBe(true);
+      expect(yield* compactions.release(invalidated)).toBe(false);
+    }).pipe(Effect.provide(BackgroundCompactionService.layer)),
+  );
 });

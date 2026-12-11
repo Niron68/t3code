@@ -628,6 +628,8 @@ export const layer: Layer.Layer<
               "type" | "title" | "input" | "output" | "exitCode"
             >;
         readonly providerThreadUpdate?: OrchestrationV2ProviderThread;
+        /** Checked right before the write; false leaves the run as it is. */
+        readonly beforeWrite?: Effect.Effect<boolean>;
       }) {
         const { run, rootNode, attempt, turnItems, now, status } = input;
         const runId = run.id;
@@ -685,6 +687,7 @@ export const layer: Layer.Layer<
             } satisfies OrchestrationV2DomainEvent;
           }),
         );
+        if (input.beforeWrite !== undefined && !(yield* input.beforeWrite)) return false;
         const written = yield* eventSink.writeIfRunCurrent({
           threadId: run.threadId,
           runId,
@@ -726,7 +729,7 @@ export const layer: Layer.Layer<
       readonly providerThread: OrchestrationV2ProviderThread;
       readonly projection: Pick<
         OrchestrationV2ThreadProjection,
-        "thread" | "runs" | "attempts" | "providerTurns" | "turnItems"
+        "runs" | "attempts" | "providerTurns" | "turnItems"
       >;
       readonly driver: OrchestrationV2ProviderThread["driver"];
     }) {
@@ -737,13 +740,13 @@ export const layer: Layer.Layer<
         providerThreadId: providerThread.id,
       };
       const discard = input.discard?.(compaction.prepared) ?? Effect.void;
-      const readEnabled = serverSettings.getSettings.pipe(
+      const enabled = yield* serverSettings.getSettings.pipe(
         Effect.map((settings) => settings.backgroundCompactionEnabled),
         Effect.orElseSucceed(() => false),
       );
-      const enabled = yield* readEnabled;
       if (!enabled) {
         if (yield* backgroundCompactions.take(compaction)) {
+          yield* backgroundCompactions.release(compaction);
           yield* discard;
           yield* Effect.logInfo(
             "background compaction turned off, compacting as before",
@@ -765,112 +768,83 @@ export const layer: Layer.Layer<
       // Kept for a later turn only while it still fits the session and nothing asked to compact.
       if (reason === null && matches && !input.compactionCommand) return "unused" as const;
       if (!(yield* backgroundCompactions.take(compaction))) return "unused" as const;
-      if (reason === null || reason === "does_not_fit") {
+      const stale = Effect.gen(function* () {
         yield* discard;
         yield* Effect.logInfo("background compaction stale, compacting as before", logContext);
         return "unused" as const;
-      }
-      const applied = yield* input
-        .applyPreparedCompaction({
-          providerThread,
-          prepared: compaction.prepared,
-          modelSelection: compaction.modelSelection,
-        })
-        .pipe(
-          Effect.onInterrupt(() => discard),
-          Effect.catchCauseIf(
-            (cause) => !Cause.hasInterruptsOnly(cause),
-            (cause) =>
-              Effect.logWarning("background compaction could not be applied", {
-                ...logContext,
-                cause,
-              }).pipe(Effect.as(null)),
-          ),
-        );
-      if (applied === null) {
-        yield* discard;
-        yield* Effect.logInfo("background compaction stale, compacting as before", logContext);
-        return "unused" as const;
-      }
-      // Taking the entry hid it from the watcher, so what it would have dropped on is checked
-      // here. Uncommitted, the thread stays on its source session, which still holds everything.
-      const current = yield* projectionStore
-        .getTurnStartContext(run.threadId, run.id)
-        .pipe(Effect.orElseSucceed(() => undefined));
-      const currentProviderThread = current?.providerThreads.find(
-        (candidate) => candidate.id === providerThread.id,
+      });
+      // The taken entry stays in the store while it is applied, so whatever the watcher drops it
+      // for also stops the switch. Uncommitted, the thread stays on its source session.
+      let dropped = false;
+      const claim = backgroundCompactions.release(compaction).pipe(
+        Effect.tap((kept) =>
+          Effect.sync(() => {
+            dropped = !kept;
+          }),
+        ),
       );
-      const currentRun = current?.runs.find((candidate) => candidate.id === run.id);
-      const seenItems = new Set(input.projection.turnItems.map((item) => item.id));
-      if (
-        !(yield* readEnabled) ||
-        current === undefined ||
-        currentProviderThread === undefined ||
-        currentRun === undefined ||
-        !backgroundCompactionMatches(compaction, {
-          providerThread: currentProviderThread,
-          run: currentRun,
-        }) ||
-        !modelSelectionsEqual(
-          current.thread.modelSelection,
-          input.projection.thread.modelSelection,
-        ) ||
-        current.turnItems.some(
-          (item) =>
-            item.type === "compaction" &&
-            item.providerThreadId === providerThread.id &&
-            !seenItems.has(item.id),
-        )
-      ) {
-        yield* discard;
-        yield* Effect.logInfo("background compaction stale, compacting as before", logContext);
-        return "unused" as const;
-      }
-      const now = yield* DateTime.now;
-      // Usage measured before the switch counts what the compaction removed.
-      const switched: OrchestrationV2ProviderThread = {
-        ...applied,
-        contextUsage: null,
-        updatedAt: now,
-      };
-      const item = {
-        type: "compaction" as const,
-        title: "Context compacted",
-        driver: input.driver,
-        ...(compaction.prepared.afterTokenCount === undefined
-          ? {}
-          : { afterTokenCount: compaction.prepared.afterTokenCount }),
-      };
-      const signal = "background-compaction";
-      if (reason === "compaction_command") {
-        const committed = yield* settleRunBeforeStart({
-          run,
-          rootNode,
-          attempt,
-          turnItems: input.projection.turnItems,
-          signal,
-          status: "completed",
-          now,
-          startedAt: now,
-          providerInstanceId: run.providerInstanceId,
-          itemProviderThreadId: providerThread.id,
-          item,
-          providerThreadUpdate: { ...switched, status: "idle" },
-        });
-        if (!committed) yield* discard;
-        yield* Effect.logInfo("background compaction applied", {
-          ...logContext,
-          reason,
-          committed,
-        });
-        return "settled" as const;
-      }
-      const written = yield* eventSink.writeIfRunCurrent({
-        threadId: run.threadId,
-        runId: run.id,
-        activeAttemptId: attempt.id,
-        expectedStatus: "starting",
-        events: [
+      return yield* Effect.gen(function* () {
+        if (reason === null || reason === "does_not_fit") return yield* stale;
+        const applied = yield* input
+          .applyPreparedCompaction({
+            providerThread,
+            prepared: compaction.prepared,
+            modelSelection: compaction.modelSelection,
+          })
+          .pipe(
+            Effect.onInterrupt(() => discard),
+            Effect.catchCauseIf(
+              (cause) => !Cause.hasInterruptsOnly(cause),
+              (cause) =>
+                Effect.logWarning("background compaction could not be applied", {
+                  ...logContext,
+                  cause,
+                }).pipe(Effect.as(null)),
+            ),
+          );
+        if (applied === null) return yield* stale;
+        const now = yield* DateTime.now;
+        // Usage measured before the switch counts what the compaction removed.
+        const switched: OrchestrationV2ProviderThread = {
+          ...applied,
+          contextUsage: null,
+          updatedAt: now,
+        };
+        const item = {
+          type: "compaction" as const,
+          title: "Context compacted",
+          driver: input.driver,
+          ...(compaction.prepared.afterTokenCount === undefined
+            ? {}
+            : { afterTokenCount: compaction.prepared.afterTokenCount }),
+        };
+        const signal = "background-compaction";
+        if (reason === "compaction_command") {
+          const committed = yield* settleRunBeforeStart({
+            run,
+            rootNode,
+            attempt,
+            turnItems: input.projection.turnItems,
+            signal,
+            status: "completed",
+            now,
+            startedAt: now,
+            providerInstanceId: run.providerInstanceId,
+            itemProviderThreadId: providerThread.id,
+            item,
+            providerThreadUpdate: { ...switched, status: "idle" },
+            beforeWrite: claim,
+          });
+          if (dropped) return yield* stale;
+          if (!committed) yield* discard;
+          yield* Effect.logInfo("background compaction applied", {
+            ...logContext,
+            reason,
+            committed,
+          });
+          return "settled" as const;
+        }
+        const events: ReadonlyArray<OrchestrationV2DomainEvent> = [
           {
             id: yield* idAllocator.allocate.event({ threadId: run.threadId }),
             type: "turn-item.updated",
@@ -911,15 +885,23 @@ export const layer: Layer.Layer<
             occurredAt: now,
             payload: switched,
           },
-        ],
-      });
-      if (!written.committed) yield* discard;
-      yield* Effect.logInfo("background compaction applied", {
-        ...logContext,
-        reason,
-        committed: written.committed,
-      });
-      return written.committed ? ("switched" as const) : ("stopped" as const);
+        ];
+        if (!(yield* claim)) return yield* stale;
+        const written = yield* eventSink.writeIfRunCurrent({
+          threadId: run.threadId,
+          runId: run.id,
+          activeAttemptId: attempt.id,
+          expectedStatus: "starting",
+          events,
+        });
+        if (!written.committed) yield* discard;
+        yield* Effect.logInfo("background compaction applied", {
+          ...logContext,
+          reason,
+          committed: written.committed,
+        });
+        return written.committed ? ("switched" as const) : ("stopped" as const);
+      }).pipe(Effect.ensuring(backgroundCompactions.release(compaction)));
     });
 
     const start = Effect.fn("orchestrationV2.providerTurnStart.start")(function* (

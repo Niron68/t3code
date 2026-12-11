@@ -32,11 +32,12 @@ import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 
 type Entry =
   | { readonly state: "preparing"; readonly source: BackgroundCompactionSource }
-  | ({ readonly state: "ready" } & PreparedBackgroundCompaction);
+  | ({ readonly state: "ready" | "applying" } & PreparedBackgroundCompaction);
 
 /**
  * At most one background compaction per provider thread, in memory: a restart loses them and the
  * thread compacts as it did before. Turn start takes a ready one; the watcher fills and drops them.
+ * A taken one stays while turn start applies it, so the watcher can still drop it.
  */
 export class BackgroundCompactions extends Context.Service<
   BackgroundCompactions,
@@ -44,8 +45,10 @@ export class BackgroundCompactions extends Context.Service<
     readonly ready: (
       providerThreadId: ProviderThreadId,
     ) => Effect.Effect<PreparedBackgroundCompaction | undefined>;
-    /** False when another caller took it or the watcher dropped it first. */
+    /** Marks it applying; false when another caller took it or the watcher dropped it first. */
     readonly take: (compaction: PreparedBackgroundCompaction) => Effect.Effect<boolean>;
+    /** Removes a taken one; false when the watcher dropped it while it was applied. */
+    readonly release: (compaction: PreparedBackgroundCompaction) => Effect.Effect<boolean>;
     readonly begin: (source: BackgroundCompactionSource) => Effect.Effect<boolean>;
     /** False when the entry was dropped while it was being prepared. */
     readonly finish: (
@@ -75,6 +78,21 @@ export const layer = Layer.effect(
       take: Effect.fnUntraced(function* (compaction) {
         return yield* Ref.modify(entries, (current) => {
           if (current.get(compaction.providerThreadId) !== compaction) return [false, current];
+          return [
+            true,
+            new Map(current).set(compaction.providerThreadId, {
+              ...compaction,
+              state: "applying",
+            }),
+          ];
+        });
+      }),
+      release: Effect.fnUntraced(function* (compaction) {
+        return yield* Ref.modify(entries, (current) => {
+          const entry = current.get(compaction.providerThreadId);
+          if (entry?.state !== "applying" || entry.prepared !== compaction.prepared) {
+            return [false, current];
+          }
           const next = new Map(current);
           next.delete(compaction.providerThreadId);
           return [true, next];
