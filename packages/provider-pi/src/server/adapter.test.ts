@@ -5269,7 +5269,6 @@ describe("PiAdapterV2", () => {
           nativeThreadId: sessionFile,
           sourceNativeThreadId: sessionFile,
           cutPoint: "a1",
-          modelSelection: modelSelection("default"),
           afterTokenCount: 30_000,
         });
         const copyArgs = forkFake.lastSpawn().args;
@@ -5404,7 +5403,15 @@ describe("PiAdapterV2", () => {
           `/${PI_T3_PREPARED_COMPACTION_COMMAND}`,
         );
 
-        // Mid-compaction the summary may still be unread, so a clear waits for compaction_end.
+        // Mid-compaction the summary may still be unread, so a clear waits for compaction_end,
+        // which clears even a failed compaction's summary the scheduler no longer tracks.
+        rejectHandOff = false;
+        fake.queueState({ sessionFile, model });
+        fake.queueState({ sessionFile, model });
+        yield* runtime.prepareCompaction!({
+          providerThread,
+          modelSelection: modelSelection("default"),
+        });
         yield* fake.emit({ type: "compaction_start", reason: "threshold" });
         yield* takeEvent(
           (event) => event.type === "turn_item.updated" && event.turnItem.type === "compaction",

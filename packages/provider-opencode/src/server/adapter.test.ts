@@ -509,7 +509,6 @@ const makeBackgroundCompactionHarness = Effect.fn("makeBackgroundCompactionHarne
     nativeThreadId: copyId,
     sourceNativeThreadId: sourceId,
     cutPoint: "msg-4",
-    modelSelection: harness.modelSelection,
   };
   return { ...harness, calls, copyId, prepared, sessions, sourceId };
 });
@@ -3761,6 +3760,7 @@ describe("OpenCodeAdapterV2", () => {
       const moved = yield* harness.runtime.applyPreparedCompaction!({
         providerThread: harness.providerThread,
         prepared: harness.prepared,
+        modelSelection: harness.modelSelection,
       });
 
       assert.equal(moved?.id, harness.providerThread.id);
@@ -3859,6 +3859,31 @@ describe("OpenCodeAdapterV2", () => {
     }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, McpProviderSessions.layer))),
   );
 
+  it.effect("forgets an applied copy that turn start did not commit", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeBackgroundCompactionHarness("uncommitted", {
+        source: BACKGROUND_COMPACTION_SOURCE,
+        copy: compactedCopy("copy", 4),
+      });
+      const moved = yield* harness.runtime.applyPreparedCompaction!({
+        providerThread: harness.providerThread,
+        prepared: harness.prepared,
+        modelSelection: harness.modelSelection,
+      });
+      assert.equal(moved?.nativeThreadRef?.nativeId, harness.copyId);
+      assert.isDefined(yield* harness.runtime.compactionThreshold!(harness.copyId));
+
+      yield* harness.runtime.discardPreparedCompaction!(harness.prepared);
+
+      assert.isUndefined(yield* harness.runtime.compactionThreshold!(harness.copyId));
+      yield* harness.startTurn("next");
+      assert.deepEqual(
+        harness.calls.promptAsync.map((call) => call.sessionID),
+        [harness.sourceId],
+      );
+    }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, McpProviderSessions.layer))),
+  );
+
   it.effect("keeps the source when its work arrives while the copy is being written", () =>
     Effect.gen(function* () {
       const harness = yield* makeBackgroundCompactionHarness("late-wake", {
@@ -3882,6 +3907,7 @@ describe("OpenCodeAdapterV2", () => {
       const moved = yield* harness.runtime.applyPreparedCompaction!({
         providerThread: harness.providerThread,
         prepared: harness.prepared,
+        modelSelection: harness.modelSelection,
       });
 
       assert.isNull(moved);
@@ -3925,6 +3951,7 @@ describe("OpenCodeAdapterV2", () => {
       const moved = yield* harness.runtime.applyPreparedCompaction!({
         providerThread: harness.providerThread,
         prepared: harness.prepared,
+        modelSelection: harness.modelSelection,
       });
 
       assert.isNull(moved);

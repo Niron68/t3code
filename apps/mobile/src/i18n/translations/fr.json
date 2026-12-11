@@ -2425,7 +2425,7 @@
   "852caba091be79ab": "Sur Mac, clone les nouveaux worktrees depuis une copie en cache dans le dossier T3 home au lieu d’écrire chaque fichier. Utilise le checkout Git normal quand ce n’est pas possible. La désactivation supprime le cache.",
   "bfe8496c33b2169d": "Compactage en arrière-plan",
   "1014cfe7025cfac2": "Compacte le contexte d’un fil pendant que l’agent continue de travailler, pour que les fils n’aient plus à l’attendre. En test, des pauses de 7 à 16 secondes sont passées sous les 20 millisecondes.",
-  "71c6463326234e24": "Fonctionne avec Codex et Claude.",
+  "8365dfe9dbc3fe71": "Fonctionne avec Codex, Claude, Pi et OpenCode 1.x.",
   "6bcab932555ed08c": "Les rapports sont envoyés à l'équipe T3. Un rapport demandé vous est d'abord présenté dans une carte, avec un résumé des derniers tours. Activez « Inclure la conversation » dans cette carte pour ajouter les messages des tours concernés par le rapport.",
   "e16a9dad2a2b646f": "Connectez un environnement pour essayer ses bêtas.",
   "115808deb6cce3ae": "Bêta : Retours des agents",

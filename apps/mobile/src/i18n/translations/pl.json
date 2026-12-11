@@ -2517,7 +2517,7 @@
   "852caba091be79ab": "Na Macu klonuj nowe worktree z checkoutu zapisanego w pamięci podręcznej w folderze domowym T3 zamiast zapisywać każdy plik. Używa normalnego checkoutu Gita, gdy się nie da. Wyłączenie usuwa pamięć podręczną.",
   "bfe8496c33b2169d": "Kompaktowanie w tle",
   "1014cfe7025cfac2": "Kompaktuje kontekst wątku, gdy agent dalej pracuje, więc wątki przestają na to czekać. W testach przerwy od 7 do 16 sekund spadły poniżej 20 milisekund.",
-  "71c6463326234e24": "Działa z Codex i Claude.",
+  "8365dfe9dbc3fe71": "Działa z Codex, Claude, Pi i OpenCode 1.x.",
   "6bcab932555ed08c": "Raporty trafiają do zespołu T3. Raport, o który poprosisz, jest najpierw pokazywany Tobie w karcie, wraz ze zarysami ostatnich tur. Włącz tam Dołącz rozmowę, aby dodać wiadomości tur, których dotyczy raport.",
   "e16a9dad2a2b646f": "Connect an environment to try its betas.",
   "115808deb6cce3ae": "Beta: Feedback agentów",

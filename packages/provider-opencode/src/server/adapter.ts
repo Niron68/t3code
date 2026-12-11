@@ -3993,6 +3993,10 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
         const discardPreparedCompaction = Effect.fn("OpencodeAdapter.discardPreparedCompaction")(
           function* (prepared: ProviderAdapter.ProviderAdapterV2PreparedCompaction) {
             if (prepared.nativeThreadId === prepared.sourceNativeThreadId) return;
+            // A copy apply already moved to but turn start did not commit: the thread stays on the
+            // source, so nothing here may keep pointing at the copy.
+            threads.delete(prepared.nativeThreadId);
+            modelBySession.delete(prepared.nativeThreadId);
             yield* sdkCall("session.delete", { sessionID: prepared.nativeThreadId }, (signal) =>
               client.session.delete({ sessionID: prepared.nativeThreadId }, { signal }),
             );
@@ -4058,7 +4062,6 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
               nativeThreadId: fork.id,
               sourceNativeThreadId: sourceId,
               cutPoint: messages[cutIndex]!.info.id,
-              modelSelection: prepareInput.modelSelection,
             };
             yield* Effect.gen(function* () {
               // Without a following message the fork copies all; a step that began since overshoots.
@@ -4095,11 +4098,12 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
           function* (applyInput: {
             readonly providerThread: OrchestrationV2ProviderThread;
             readonly prepared: ProviderAdapter.ProviderAdapterV2PreparedCompaction;
+            readonly modelSelection: ModelSelection;
           }) {
-            const { providerThread, prepared } = applyInput;
+            const { providerThread, prepared, modelSelection } = applyInput;
             const sourceRef = providerThread.nativeThreadRef;
             const sourceId = sourceRef?.nativeId;
-            const model = OpenCodeRuntime.parseOpenCodeModelSlug(prepared.modelSelection.model);
+            const model = OpenCodeRuntime.parseOpenCodeModelSlug(modelSelection.model);
             const state = sourceId == null ? undefined : threads.get(sourceId);
             // Work landing in the source after the switch would be lost, so this runs again
             // right before it.
@@ -4158,7 +4162,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
               ],
               { concurrency: "unbounded" },
             );
-            const threshold = autoCompactThresholdFor(prepared.modelSelection.model);
+            const threshold = autoCompactThresholdFor(modelSelection.model);
             // The tail is never cut short; one that does not fit, or an unknown compaction point,
             // leaves compaction to OpenCode.
             if (
@@ -4209,7 +4213,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
             if (!copyState.userMessageIds.includes(tailMessageId)) {
               copyState.userMessageIds.push(tailMessageId);
             }
-            modelBySession.set(prepared.nativeThreadId, prepared.modelSelection.model);
+            modelBySession.set(prepared.nativeThreadId, modelSelection.model);
             return moved;
           },
           (effect, applyInput) =>

@@ -761,9 +761,10 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
       // Pi rejects every prompt while it compacts, including compaction an
       // extension starts after the turn settled. Hold prompts until it ends.
       let nativeCompacting = false;
-      // Extension commands run even mid-compaction, so a clear then could pull the summary out
-      // from under it; it waits for compaction_end instead.
-      let clearPreparedAfterCompaction = false;
+      // Whether T3's extension may hold a prepared summary. Extension commands run even
+      // mid-compaction, so clears wait for compaction_end, which clears any summary: the
+      // scheduler forgets its copy on every compaction, and a failed one leaves it installed.
+      let preparedMayBeInstalled = false;
       const heldPrompts: Array<PiPromptSend> = [];
       // Prompts sent before the pump observed compaction_start are rejected
       // after it; they precede every prompt held since.
@@ -948,6 +949,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         yield* sessionEventPermit.withPermits(1)(
           Effect.sync(() => {
             nativeCompacting = false;
+            preparedMayBeInstalled = false;
             rejectedHeldCount = 0;
             heldPrompts.length = 0;
           }),
@@ -2991,8 +2993,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
               if (event["type"] === "compaction_start") nativeCompacting = true;
               if (event["type"] === "compaction_end") {
                 nativeCompacting = false;
-                if (clearPreparedAfterCompaction) {
-                  clearPreparedAfterCompaction = false;
+                if (preparedMayBeInstalled) {
                   yield* handPreparedCompaction(undefined).pipe(
                     Effect.ignore,
                     Effect.forkIn(scope),
@@ -3166,6 +3167,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
       const handPreparedCompaction = Effect.fnUntraced(function* (payload: unknown) {
         const encoded =
           payload === undefined ? "" : Buffer.from(yield* encodePiJson(payload)).toString("base64");
+        preparedMayBeInstalled = payload !== undefined;
         // Extension commands run at once, even while a turn streams.
         const result = yield* request({
           type: "prompt",
@@ -3179,15 +3181,11 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         }
       });
 
-      // A clear during Pi's own compaction waits for compaction_end; session_compact clears too.
-      const clearPreparedCompaction = Effect.suspend(() => {
-        if (closed) return Effect.void;
-        if (nativeCompacting) {
-          clearPreparedAfterCompaction = true;
-          return Effect.void;
-        }
-        return handPreparedCompaction(undefined).pipe(Effect.ignore);
-      });
+      const clearPreparedCompaction = Effect.suspend(() =>
+        closed || nativeCompacting || !preparedMayBeInstalled
+          ? Effect.void
+          : handPreparedCompaction(undefined).pipe(Effect.ignore),
+      );
 
       // Pi's own compaction on a copy of the session, handed to T3's extension in the live Pi,
       // which uses it the next time Pi compacts. The live session keeps working meanwhile.
@@ -3319,7 +3317,6 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
               nativeThreadId: sessionFile,
               sourceNativeThreadId: sessionFile,
               cutPoint: leafId,
-              modelSelection: prepareInput.modelSelection,
               afterTokenCount: estimatedTokensAfter,
             } satisfies ProviderAdapter.ProviderAdapterV2PreparedCompaction;
           }).pipe(
