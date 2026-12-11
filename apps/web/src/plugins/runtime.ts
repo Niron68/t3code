@@ -92,6 +92,7 @@ function makeApi(plugin: StoredPlugin, router: AppRouter): PluginWebApi {
       open: (ref, options) => openPluginThread(router, ref, options),
       useActive: usePluginActiveThread,
       create: (input) => createPluginThread(input),
+      drafts: true,
     },
     projects: {
       list: listPluginProjects,

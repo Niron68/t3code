@@ -128,6 +128,8 @@ export interface PluginWebApi {
     readonly create: (
       input: PluginThreadCreateInput,
     ) => Promise<{ readonly environmentId: string; readonly threadId: string }>;
+    /** True when `create` supports `send: false`; older builds would send the message instead. */
+    readonly drafts?: boolean;
   };
   readonly projects: {
     readonly list: () => ReadonlyArray<PluginProject>;
