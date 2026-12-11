@@ -66,6 +66,8 @@ export interface PluginThreadCreateInput {
   readonly message: string;
   readonly workspace: PluginWorkspace;
   readonly interactionMode?: "default" | "plan";
+  /** `false`: the thread is created idle, with `message` left in its composer as a draft to send. */
+  readonly send?: boolean;
 }
 
 /** An app component; render it with `React.createElement`. */

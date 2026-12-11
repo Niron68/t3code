@@ -14,6 +14,7 @@ import {
   type ModelSelection,
   type NodeId,
   type OrchestrationV2Command,
+  type OrchestrationV2ThreadLaunchWorkspaceStrategy,
   type OrchestrationV2CreationSource,
   type OrchestrationV2GetThreadProjectionInput,
   type PlanId,
@@ -1002,6 +1003,35 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
     resend,
     maxResends,
   );
+});
+
+export interface LaunchIdleThreadInput extends ThreadCommandInput {
+  readonly projectId: ProjectId;
+  readonly title: string;
+  readonly modelSelection: ModelSelection;
+  readonly runtimeMode: RuntimeMode;
+  readonly interactionMode: ProviderInteractionMode;
+  readonly workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy;
+  readonly creationSource?: OrchestrationV2CreationSource;
+}
+
+/** Creates a thread with no first message: it waits idle, as a draft the user sends later. */
+export const launchIdleThread = Effect.fn("EnvironmentCommands.launchIdleThread")(function* (
+  input: LaunchIdleThreadInput,
+) {
+  const commandId = yield* allocateCommandId(input);
+  return yield* request(ORCHESTRATION_V2_WS_METHODS.launchThread, {
+    commandId,
+    creationSource: input.creationSource ?? "web",
+    threadId: input.threadId,
+    projectId: input.projectId,
+    title: input.title,
+    generateTitle: false,
+    modelSelection: input.modelSelection,
+    runtimeMode: input.runtimeMode,
+    interactionMode: input.interactionMode,
+    workspaceStrategy: input.workspaceStrategy,
+  });
 });
 
 export const interruptThreadTurn = Effect.fn("EnvironmentCommands.interruptThreadTurn")(function* (

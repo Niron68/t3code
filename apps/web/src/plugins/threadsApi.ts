@@ -4,7 +4,10 @@ import type {
   PluginThreadCreateInput,
   PluginThreadStatus,
 } from "@t3tools/plugin-sdk/web";
-import type { StartThreadTurnInput } from "@t3tools/client-runtime/operations";
+import type {
+  LaunchIdleThreadInput,
+  StartThreadTurnInput,
+} from "@t3tools/client-runtime/operations";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type {
   EnvironmentProject,
@@ -15,6 +18,7 @@ import {
   DEFAULT_RUNTIME_MODE,
   EnvironmentId,
   type MessageId,
+  type OrchestrationV2ThreadLaunchWorkspaceStrategy,
   type ModelSelection,
   type RuntimeMode,
   ProjectId,
@@ -39,6 +43,7 @@ import { resolveNewThreadModelSelectionFor } from "../lib/seedDraftModelSelectio
 import { readEnvironment } from "../state/environments";
 import { environmentThreadShells, threadEnvironment } from "../state/threads";
 import { hasLiveOperateGrant } from "../state/use-orchestration-command";
+import { useComposerDraftStore } from "../composerDraftStore";
 import { markInPlaceReveal } from "./inPlaceReveal";
 import { buildThreadRouteParams } from "../threadRoutes";
 
@@ -196,7 +201,52 @@ export function toStartTurnInput(
   };
 }
 
-/** Creates a thread and sends its first message; the caller opens it. */
+export function toWorkspaceStrategy(
+  workspace: PluginThreadCreateInput["workspace"],
+  _workspaceRoot: string,
+): OrchestrationV2ThreadLaunchWorkspaceStrategy {
+  switch (workspace.kind) {
+    case "root":
+      return { type: "root" };
+    case "worktree":
+      return {
+        type: "worktree",
+        baseRef: workspace.baseRef ?? DEFAULT_PLUGIN_WORKTREE_BASE,
+        ...(workspace.branch === undefined ? {} : { branch: workspace.branch }),
+      };
+    case "existing":
+      return {
+        type: "existing_worktree",
+        worktreePath: workspace.worktreePath,
+        ...(workspace.branch === null ? {} : { branch: workspace.branch }),
+      };
+  }
+}
+
+export function toLaunchIdleInput(
+  input: PluginThreadCreateInput,
+  ctx: {
+    readonly threadId: ThreadId;
+    readonly modelSelection: ModelSelection;
+    readonly runtimeMode: RuntimeMode;
+    readonly workspaceRoot: string;
+  },
+): LaunchIdleThreadInput {
+  return {
+    threadId: ctx.threadId,
+    projectId: ProjectId.make(input.projectId),
+    title: input.title,
+    modelSelection: ctx.modelSelection,
+    runtimeMode: ctx.runtimeMode,
+    interactionMode: input.interactionMode ?? "default",
+    workspaceStrategy: toWorkspaceStrategy(input.workspace, ctx.workspaceRoot),
+  };
+}
+
+/**
+ * Creates a thread and sends its first message, or with `send: false` leaves the message in the
+ * new thread's composer as a draft; the caller opens it.
+ */
 export async function createPluginThread(
   input: PluginThreadCreateInput,
   deps: { readonly permitted?: (environmentId: EnvironmentId) => boolean } = {},
@@ -222,6 +272,25 @@ export async function createPluginThread(
         .defaultRuntimeMode
     : DEFAULT_RUNTIME_MODE;
   const threadId = newThreadId();
+  if (input.send === false) {
+    const launched = await runAtomCommand(appAtomRegistry, threadEnvironment.launchIdle, {
+      environmentId,
+      input: toLaunchIdleInput(input, {
+        threadId,
+        modelSelection,
+        runtimeMode,
+        workspaceRoot: project.workspaceRoot,
+      }),
+    });
+    if (launched._tag === "Failure") {
+      const error = Cause.squash(launched.cause);
+      throw new Error(error instanceof Error ? error.message : String(error));
+    }
+    useComposerDraftStore
+      .getState()
+      .setPrompt(scopeThreadRef(environmentId, threadId), input.message);
+    return { environmentId: input.environmentId, threadId };
+  }
   const result = await runAtomCommand(appAtomRegistry, threadEnvironment.startTurn, {
     environmentId,
     input: toStartTurnInput(input, {

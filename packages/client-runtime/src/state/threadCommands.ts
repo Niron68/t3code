@@ -63,6 +63,7 @@ import {
   settleThread,
   snoozeThread,
   startThreadTurn,
+  launchIdleThread,
   stopThreadSession,
   unarchiveThread,
   unlinkThreadPullRequest,
@@ -445,6 +446,12 @@ export function createThreadEnvironmentAtoms<R, E>(
     startTurn: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:start-turn",
       execute: startThreadTurn,
+      scheduler,
+      concurrency,
+    }),
+    launchIdle: createEnvironmentCommand(runtime, {
+      label: "environment-data:commands:thread:launch-idle",
+      execute: launchIdleThread,
       scheduler,
       concurrency,
     }),

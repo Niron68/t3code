@@ -9,7 +9,9 @@ import {
   openPluginThread,
   toPluginProject,
   toPluginThread,
+  toLaunchIdleInput,
   toStartTurnInput,
+  toWorkspaceStrategy,
 } from "./threadsApi";
 import { isInPlaceReveal } from "./inPlaceReveal";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
@@ -205,5 +207,52 @@ describe("openPluginThread", () => {
   it("reveals by default", () => {
     openPluginThread(router, { environmentId: "env-b", threadId: "thread-b" });
     expect(isInPlaceReveal(keyOf("env-b", "thread-b"))).toBe(false);
+  });
+});
+
+describe("toWorkspaceStrategy", () => {
+  it("maps root, worktree and existing", () => {
+    expect(toWorkspaceStrategy({ kind: "root" }, "/r")).toEqual({ type: "root" });
+    expect(toWorkspaceStrategy({ kind: "worktree", branch: "b" }, "/r")).toEqual({
+      type: "worktree",
+      baseRef: "origin/HEAD",
+      branch: "b",
+    });
+    expect(
+      toWorkspaceStrategy({ kind: "existing", worktreePath: "/w", branch: "b" }, "/r"),
+    ).toEqual({ type: "existing_worktree", worktreePath: "/w", branch: "b" });
+    expect(
+      toWorkspaceStrategy({ kind: "existing", worktreePath: "/w", branch: null }, "/r"),
+    ).toEqual({ type: "existing_worktree", worktreePath: "/w" });
+  });
+});
+
+describe("toLaunchIdleInput", () => {
+  it("creates the thread with no first message", () => {
+    const input = toLaunchIdleInput(
+      {
+        environmentId: "env-1",
+        projectId: "project-1",
+        title: "To Fix · #940 x",
+        message: "Fix these review threads",
+        workspace: { kind: "existing", worktreePath: "/w", branch: "b" },
+        send: false,
+      },
+      {
+        threadId: "thread-9",
+        modelSelection: { instanceId: "claude", model: "opus" },
+        runtimeMode: "approval-required",
+        workspaceRoot: "/r",
+      } as never,
+    );
+    expect(input).toMatchObject({
+      threadId: "thread-9",
+      projectId: "project-1",
+      title: "To Fix · #940 x",
+      runtimeMode: "approval-required",
+      interactionMode: "default",
+      workspaceStrategy: { type: "existing_worktree", worktreePath: "/w", branch: "b" },
+    });
+    expect(input).not.toHaveProperty("initialMessage");
   });
 });
