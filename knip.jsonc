@@ -80,7 +80,7 @@
         "speech-rule-engine",
         "transcribe-cpp",
         // Required by name inside the cleanup tagger's inline worker.
-        "onnxruntime-web",
+        "onnxruntime-node",
       ],
     },
     "apps/desktop": {

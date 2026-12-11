@@ -26,15 +26,15 @@ const MAX_WAIT_MS = 1_000;
 const workerEntry = `(async () => {
   const { parentPort, workerData } = await import("node:worker_threads");
   const { createRequire } = await import("node:module");
-  const { readFile } = await import("node:fs/promises");
-  const ort = createRequire(workerData.baseUrl)("onnxruntime-web");
-  ort.env.wasm.numThreads = 1;
-  ort.env.logLevel = "error";
-  let session;
+  let session, ort;
   try {
-    session = await ort.InferenceSession.create(await readFile(workerData.modelPath), {
-      executionProviders: ["wasm"],
+    ort = createRequire(workerData.baseUrl)("onnxruntime-node");
+    ort.env.logLevel = "error";
+    session = await ort.InferenceSession.create(workerData.modelPath, {
+      executionProviders: ["cpu"],
       graphOptimizationLevel: "all",
+      intraOpNumThreads: 1,
+      interOpNumThreads: 1,
     });
   } catch (error) {
     parentPort.postMessage({ type: "failed", error: String(error?.message ?? error) });
