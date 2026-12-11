@@ -16,6 +16,7 @@ import {
   pendingPluginNavigationStore,
   setActivePlugin,
 } from "./registry";
+import { pluginUi } from "./pluginUi";
 import { readStoredPlugins, type StoredPlugin } from "./storage";
 
 const PLUGIN_WEB_API_VERSION = 1;
@@ -70,6 +71,7 @@ function makeApi(plugin: StoredPlugin): PluginWebApi {
           run: command.run,
         }),
     },
+    ui: pluginUi,
     slots: {
       add: (slot, component) => addPluginSlot({ pluginId: plugin.pluginId, slot, component }),
     },

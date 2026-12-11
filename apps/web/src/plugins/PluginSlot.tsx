@@ -10,9 +10,10 @@ import { pluginSlotsStore } from "./registry";
 
 /**
  * Named places plugins add interface to; the names are plugin API, so keep them when code moves.
- * `app.overlay` is always mounted; `chat.header` gets `environmentId`, `threadId` and `title`.
+ * `app.overlay` is always mounted; `chat.header` gets `environmentId`, `threadId` and `title`;
+ * `sidebar.sections` sits above the threads list.
  */
-export type PluginSlotName = "app.overlay" | "sidebar.footer" | "chat.header";
+export type PluginSlotName = "app.overlay" | "sidebar.footer" | "sidebar.sections" | "chat.header";
 
 /** Keeps one plugin's failure from taking down the app around it. */
 export class PluginErrorBoundary extends Component<

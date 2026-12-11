@@ -9,7 +9,42 @@ import type * as React from "react";
 export type PluginSettingValue = string | number | boolean;
 
 /** Named places in the app plugins can render into. */
-export type PluginSlotName = "app.overlay" | "sidebar.footer" | "chat.header";
+export type PluginSlotName = "app.overlay" | "sidebar.footer" | "sidebar.sections" | "chat.header";
+
+/** A thread's state as its row in the threads list shows it. */
+export type PluginThreadStatus =
+  | "connecting"
+  | "reconnecting"
+  | "offline"
+  | "approval"
+  | "input"
+  | "request"
+  | "preparing"
+  | "working"
+  | "waiting"
+  | "failed"
+  | "limited"
+  | "ready";
+
+/** An app component; render it with `React.createElement`. */
+export type PluginUiComponent = React.ElementType<any>;
+
+/** The app's own components, so a plugin's interface looks like the app's. */
+export interface PluginUi {
+  readonly CollapsibleSectionHeader: PluginUiComponent;
+  readonly SidebarGroup: PluginUiComponent;
+  readonly SidebarMenu: PluginUiComponent;
+  readonly SidebarMenuItem: PluginUiComponent;
+  readonly SidebarMenuButton: PluginUiComponent;
+  readonly SidebarMenuSub: PluginUiComponent;
+  readonly SidebarMenuSubItem: PluginUiComponent;
+  readonly SidebarMenuSubButton: PluginUiComponent;
+  readonly Button: PluginUiComponent;
+  /** Props `{ status: PluginThreadStatus }`. */
+  readonly ThreadStatusDot: AnyComponent;
+  /** The CSS classes of a status dot's color. */
+  readonly threadStatusDotClass: (status: PluginThreadStatus) => string;
+}
 
 export interface ChatHeaderSlotProps {
   readonly environmentId: string;
@@ -25,6 +60,7 @@ export interface PluginWebApi {
   readonly environmentId: string;
   readonly apiVersion: number;
   readonly React: typeof React;
+  readonly ui: PluginUi;
   readonly components: {
     /**
      * Replace or wrap an app component by `<path under apps/web/src>#<Name>`, such as
