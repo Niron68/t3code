@@ -82,7 +82,7 @@ import {
 } from "./mcpInjection.ts";
 import {
   PI_FILE_CHANGE_TOOLS,
-  PI_T3_COMPACTION_RESERVE_STATUS,
+  PI_T3_COMPACTION_POINT_STATUS,
   PI_T3_PREPARED_COMPACTION_COMMAND,
   PI_T3_SERVICE_TIER_COMMAND,
 } from "./mcpExtensionSource.ts";
@@ -744,9 +744,11 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
       let baselineModel: { provider: string; modelId: string } | null = null;
       let baselineThinking: string | null = null;
       let contextWindow: number | null = null;
-      // Pi compacts above contextWindow - reserve; null while unreported or auto-compaction is off.
+      // Where Pi compacts for its current model; null while unreported or auto-compaction is off.
       // Only background compaction reads it, so usage and the context meter stay as before.
-      let compactionReserveTokens: number | null = null;
+      let compactionPoint: { readonly model: string; readonly tokens: number } | null = null;
+      // Models a copy without extensions cannot load, such as ones an extension registers.
+      const copyUnsupportedModels = new Set<string>();
       const modelContextWindows = new Map<string, number>();
       let discoveredModels: ReadonlyArray<unknown> | null = null;
       let nextPromptId = 0;
@@ -2372,10 +2374,16 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         }
         // A native wake may wait for a turn owner; status belongs to the live session immediately.
         if (event["type"] === "extension_ui_request" && event["method"] === "setStatus") {
-          if (recordString(event, "statusKey") === PI_T3_COMPACTION_RESERVE_STATUS) {
-            const reserve = Number(recordString(event, "statusText") || Number.NaN);
-            compactionReserveTokens =
-              Number.isSafeInteger(reserve) && reserve >= 0 ? reserve : null;
+          if (recordString(event, "statusKey") === PI_T3_COMPACTION_POINT_STATUS) {
+            const point = Option.getOrUndefined(
+              decodePiJson(recordString(event, "statusText") ?? ""),
+            );
+            const model = recordString(point, "model");
+            const tokens = nonNegativeInteger(point, "tokens");
+            compactionPoint =
+              model === undefined || tokens === undefined || tokens === 0
+                ? null
+                : { model, tokens };
             return;
           }
           yield* updateExtensionStatus(event);
@@ -3193,6 +3201,10 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           if (provider === undefined || modelId === undefined) {
             return yield* protocolError("Pi has no model to compact with");
           }
+          const modelKey = `${provider}/${modelId}`;
+          if (copyUnsupportedModels.has(modelKey)) {
+            return yield* protocolError(`Pi cannot load ${modelKey} without extensions`);
+          }
           return yield* Effect.gen(function* () {
             const dir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-pi-compaction-" });
             // Complete lines only: Pi repairs a torn last line by appending to the file it reads.
@@ -3227,7 +3239,15 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
               Effect.ignore,
               Effect.forkScoped,
             );
-            yield* copy.request({ type: "set_model", provider, modelId });
+            yield* copy
+              .request({ type: "set_model", provider, modelId })
+              .pipe(
+                Effect.tapError((error) =>
+                  error._tag === "PiRpcError" && error.operation === "set_model"
+                    ? Effect.sync(() => copyUnsupportedModels.add(modelKey))
+                    : Effect.void,
+                ),
+              );
             if (thinkingLevel !== undefined) {
               yield* copy.request({ type: "set_thinking_level", level: thinkingLevel });
             }
@@ -3257,6 +3277,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
               firstKeptEntryId,
               tokensBefore,
               estimatedTokensAfter,
+              usage: recordField(result, "usage"),
               details: recordField(result, "details"),
             });
             return {
@@ -3466,6 +3487,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             baselineModel = null;
             baselineThinking = null;
             contextWindow = null;
+            compactionPoint = null;
             const lifecycle =
               resumeId != null && existing !== undefined
                 ? reportingResume(
@@ -3804,11 +3826,10 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             Effect.map((enabled) =>
               !enabled ||
               threadState?.providerThread.nativeThreadRef?.nativeId !== nativeThreadId ||
-              contextWindow === null ||
-              compactionReserveTokens === null ||
-              contextWindow <= compactionReserveTokens
+              compactionPoint === null ||
+              copyUnsupportedModels.has(compactionPoint.model)
                 ? undefined
-                : contextWindow - compactionReserveTokens,
+                : compactionPoint.tokens,
             ),
           ),
         startTurn: Effect.fn("PiAdapter.startTurn")(

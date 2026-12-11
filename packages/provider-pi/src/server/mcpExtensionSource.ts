@@ -17,8 +17,9 @@ export const T3_PI_RUNTIME_MODE_ENV = "T3_PI_RUNTIME_MODE";
 export const T3_PI_MCP_EXTENSION_PATH_ENV = "T3_PI_MCP_EXTENSION_PATH";
 export const PI_T3_SERVICE_TIER_COMMAND = "t3-service-tier";
 export const PI_T3_PREPARED_COMPACTION_COMMAND = "t3-prepared-compaction";
-// Pi reports no compaction settings over RPC, so the extension reports its reserve as this status.
-export const PI_T3_COMPACTION_RESERVE_STATUS = "t3-compaction-reserve";
+// Pi reports no compaction settings over RPC, so the extension reports its model's compaction
+// point as this status whenever a turn starts or the model changes.
+export const PI_T3_COMPACTION_POINT_STATUS = "t3-compaction-point";
 // Pi's built-in compaction.reserveTokens.
 const PI_DEFAULT_COMPACTION_RESERVE_TOKENS = 16_384;
 // Anthropic models with fast mode (the \`speed\` field, no beta header); Pi's catalog lists no tiers for them.
@@ -50,7 +51,7 @@ const ORCHESTRATION_INSTRUCTIONS = ${JSON.stringify(T3_CODE_ORCHESTRATION_INSTRU
 const PULL_REQUEST_LINKING_INSTRUCTIONS = ${JSON.stringify(PULL_REQUEST_LINKING_INSTRUCTIONS)};
 const SERVICE_TIER_COMMAND = ${JSON.stringify(PI_T3_SERVICE_TIER_COMMAND)};
 const PREPARED_COMPACTION_COMMAND = ${JSON.stringify(PI_T3_PREPARED_COMPACTION_COMMAND)};
-const COMPACTION_RESERVE_STATUS = ${JSON.stringify(PI_T3_COMPACTION_RESERVE_STATUS)};
+const COMPACTION_POINT_STATUS = ${JSON.stringify(PI_T3_COMPACTION_POINT_STATUS)};
 const DEFAULT_COMPACTION_RESERVE_TOKENS = ${PI_DEFAULT_COMPACTION_RESERVE_TOKENS};
 const ANTHROPIC_FAST_MODE_MODELS = new Set(${JSON.stringify(PI_ANTHROPIC_FAST_MODE_MODELS)});
 const PI_SKILL_MENTION_PATTERN = new RegExp(${JSON.stringify(String.raw`(?<=(?:^|\s|${SCRIPT_PUNCTUATION.source})[*~]*)\p{Sc}((?:(?!${SCRIPT_PUNCTUATION.source})\S)+)`)}, "gu");
@@ -405,16 +406,22 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     },
   });
 
-  pi.on("agent_start", (_event, ctx) => {
+  const reportCompactionPoint = (model, ctx) => {
     const settings = typeof pi.getSettings === "function" ? pi.getSettings() : undefined;
     const compaction = settings?.compaction ?? {};
-    const model = ctx.model;
-    const reserve = settings === undefined || model === undefined || compaction.enabled === false
+    const key = model === undefined ? undefined : model.provider + "/" + model.id;
+    const reserve = settings === undefined || key === undefined || compaction.enabled === false
       ? undefined
-      : compaction.modelOverrides?.[model.provider + "/" + model.id]?.reserveTokens ??
+      : compaction.modelOverrides?.[key]?.reserveTokens ??
         compaction.reserveTokens ?? DEFAULT_COMPACTION_RESERVE_TOKENS;
-    ctx.ui.setStatus(COMPACTION_RESERVE_STATUS, reserve === undefined ? undefined : String(reserve));
-  });
+    const tokens = reserve === undefined ? 0 : (model.contextWindow ?? 0) - reserve;
+    ctx.ui.setStatus(
+      COMPACTION_POINT_STATUS,
+      tokens > 0 ? JSON.stringify({ model: key, tokens }) : undefined,
+    );
+  };
+  pi.on("agent_start", (_event, ctx) => reportCompactionPoint(ctx.model, ctx));
+  pi.on("model_select", (event, ctx) => reportCompactionPoint(event.model, ctx));
 
   // A compaction T3 ran on a copy of this session while it worked. Pi keeps every entry from
   // firstKeptEntryId on, so it is used only while the copy's cut and last entry are still on the
@@ -426,6 +433,7 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     firstKeptEntryId: string;
     tokensBefore: number;
     estimatedTokensAfter: number;
+    usage?: unknown;
     details?: unknown;
   };
   let preparedCompaction: PreparedCompaction | undefined;
@@ -462,6 +470,7 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
         summary: prepared.summary,
         firstKeptEntryId: prepared.firstKeptEntryId,
         tokensBefore: event.preparation.tokensBefore,
+        usage: prepared.usage,
         details: prepared.details,
       },
     };

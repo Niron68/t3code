@@ -59,7 +59,7 @@ import {
 import { makePiRpcConnection, type PiRpcRecord } from "./rpc.ts";
 import { loadMcpBridge } from "./mcpBridge.testkit.ts";
 import {
-  PI_T3_COMPACTION_RESERVE_STATUS,
+  PI_T3_COMPACTION_POINT_STATUS,
   PI_T3_PREPARED_COMPACTION_COMMAND,
   PI_T3_SERVICE_TIER_COMMAND,
 } from "./mcpExtensionSource.ts";
@@ -5203,6 +5203,7 @@ describe("PiAdapterV2", () => {
         ].join("\n");
         yield* fileSystem.writeFileString(sessionFile, live);
         const fake = yield* makeFakePi;
+        const compactionUsage = { input: 90_000, output: 2_000, cost: { total: 0.4 } };
         const forkFake = yield* makeFakePiWithResponses((request, response) =>
           Effect.succeed(
             request["type"] === "compact"
@@ -5213,10 +5214,13 @@ describe("PiAdapterV2", () => {
                     firstKeptEntryId: "a1",
                     tokensBefore: 120_000,
                     estimatedTokensAfter: 30_000,
+                    usage: compactionUsage,
                     details: { readFiles: ["a.ts"], modifiedFiles: [] },
                   },
                 }
-              : response,
+              : request["type"] === "set_model" && request["provider"] === "extension"
+                ? { ...response, success: false, error: "Model not found: extension/model-x" }
+                : response,
           ),
         );
         const { runtime: plain } = yield* openRuntime(yield* makeFakePi);
@@ -5278,6 +5282,7 @@ describe("PiAdapterV2", () => {
             firstKeptEntryId: "a1",
             tokensBefore: 120_000,
             estimatedTokensAfter: 30_000,
+            usage: compactionUsage,
             details: { readFiles: ["a.ts"], modifiedFiles: [] },
           },
         );
@@ -5293,34 +5298,60 @@ describe("PiAdapterV2", () => {
         yield* startTurn(runtime, providerThread);
         yield* fake.takeRequest("prompt");
         yield* fake.emit({ type: "agent_start" });
-        yield* fake.emit({
-          type: "extension_ui_request",
-          method: "setStatus",
-          statusKey: PI_T3_COMPACTION_RESERVE_STATUS,
-          statusText: "16384",
-        });
+        const reportPoint = (point: { model: string; tokens: number }) =>
+          fake.emit({
+            type: "extension_ui_request",
+            method: "setStatus",
+            statusKey: PI_T3_COMPACTION_POINT_STATUS,
+            statusText: JSON.stringify(point),
+          });
+        const reportUsage = (totalTokens: number) =>
+          Effect.gen(function* () {
+            yield* fake.emit({
+              type: "message_end",
+              message: { role: "assistant", content: [], usage: { input: 1, totalTokens } },
+            });
+            return yield* takeEvent(
+              (event) =>
+                event.type === "provider_turn.updated" &&
+                event.providerTurn.tokenUsage?.usedTokens === totalTokens,
+            );
+          });
+        yield* reportPoint({ model: "openai/model-a", tokens: 200_000 - 16_384 });
         // Providers behind some proxies stream zero usage and report it on the finished message.
         yield* fake.emit({ type: "message_update", usage: { totalTokens: 0 } });
-        yield* fake.emit({
-          type: "message_end",
-          message: {
-            role: "assistant",
-            content: [],
-            usage: { input: 149_000, totalTokens: 150_000 },
-          },
-        });
-        const usage = yield* takeEvent(
-          (event) =>
-            event.type === "provider_turn.updated" && event.providerTurn.tokenUsage !== undefined,
-        );
+        const usage = yield* reportUsage(150_000);
         assert.isTrue(
           usage.type === "provider_turn.updated" &&
             usage.providerTurn.status === "running" &&
-            usage.providerTurn.tokenUsage?.usedTokens === 150_000 &&
-            usage.providerTurn.tokenUsage.autoCompactThreshold === undefined,
+            usage.providerTurn.tokenUsage?.autoCompactThreshold === undefined,
         );
         assert.equal(yield* runtime.compactionThreshold!(sessionFile), 200_000 - 16_384);
         assert.isUndefined(yield* runtime.compactionThreshold!(`${dir}/other.jsonl`));
+
+        // A model an extension registers: the copy runs without extensions, so it is tried once.
+        yield* reportPoint({ model: "extension/model-x", tokens: 32_000 - 16_384 });
+        yield* reportUsage(12_000);
+        assert.equal(yield* runtime.compactionThreshold!(sessionFile), 32_000 - 16_384);
+        const extensionModel = { provider: "extension", id: "model-x", contextWindow: 32_000 };
+        fake.queueState({ sessionFile, model: extensionModel });
+        yield* runtime.prepareCompaction!({
+          providerThread,
+          modelSelection: modelSelection("default"),
+        }).pipe(Effect.flip);
+        assert.isUndefined(yield* runtime.compactionThreshold!(sessionFile));
+        fake.queueState({ sessionFile, model: extensionModel });
+        yield* runtime.prepareCompaction!({
+          providerThread,
+          modelSelection: modelSelection("default"),
+        }).pipe(Effect.flip);
+        assert.equal(
+          forkFake.allRequests().filter((request) => request["type"] === "set_model").length,
+          2,
+        );
+        yield* reportPoint({ model: "openai/model-a", tokens: 200_000 - 16_384 });
+        yield* reportUsage(13_000);
+        assert.equal(yield* runtime.compactionThreshold!(sessionFile), 200_000 - 16_384);
         yield* Ref.set(enabled, false);
         assert.isUndefined(yield* runtime.compactionThreshold!(sessionFile));
       }).pipe(Effect.scoped, Effect.provide(layerTest)),

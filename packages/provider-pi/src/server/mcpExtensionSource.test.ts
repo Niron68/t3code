@@ -8,7 +8,7 @@ import { assert, describe, it } from "@effect/vitest";
 import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t3tools/provider-core/server/runtimeInstructions";
 
 import {
-  PI_T3_COMPACTION_RESERVE_STATUS,
+  PI_T3_COMPACTION_POINT_STATUS,
   PI_T3_MCP_EXTENSION_SOURCE,
   PI_T3_PREPARED_COMPACTION_COMMAND,
   PI_T3_SERVICE_TIER_COMMAND,
@@ -748,34 +748,49 @@ describe("Pi background compaction", () => {
     return { handlers, commands };
   };
 
-  it("reports the reserve Pi compacts at for the current model", async () => {
+  it("reports where Pi compacts for the current model", async () => {
+    const big = { provider: "openai", id: "big", contextWindow: 500_000 };
     const reported = async (settings: Record<string, unknown> | undefined) => {
       const { handlers } = await load(settings);
       const statuses: Array<[string, string | undefined]> = [];
       handlers.get("agent_start")!(
         {},
         {
-          model: { provider: "openai", id: "big" },
+          model: big,
           ui: { setStatus: (key: string, text?: string) => statuses.push([key, text]) },
         },
       );
-      assert.equal(statuses[0]?.[0], PI_T3_COMPACTION_RESERVE_STATUS);
-      return statuses[0]?.[1];
+      // A native /model or an extension switching models mid-session moves the point.
+      handlers.get("model_select")!(
+        { model: { provider: "openai", id: "small", contextWindow: 32_000 } },
+        { ui: { setStatus: (key: string, text?: string) => statuses.push([key, text]) } },
+      );
+      assert.isTrue(statuses.every(([key]) => key === PI_T3_COMPACTION_POINT_STATUS));
+      return statuses.map(([, text]) => (text === undefined ? undefined : JSON.parse(text)));
     };
-    assert.equal(await reported({}), "16384");
-    assert.equal(await reported({ compaction: { reserveTokens: 8_000 } }), "8000");
-    assert.equal(
+    assert.deepEqual(await reported({}), [
+      { model: "openai/big", tokens: 500_000 - 16_384 },
+      { model: "openai/small", tokens: 32_000 - 16_384 },
+    ]);
+    assert.deepEqual(await reported({ compaction: { reserveTokens: 8_000 } }), [
+      { model: "openai/big", tokens: 492_000 },
+      { model: "openai/small", tokens: 24_000 },
+    ]);
+    assert.deepEqual(
       await reported({
         compaction: {
           reserveTokens: 8_000,
           modelOverrides: { "openai/big": { reserveTokens: 400_000 } },
         },
       }),
-      "400000",
+      [
+        { model: "openai/big", tokens: 100_000 },
+        { model: "openai/small", tokens: 24_000 },
+      ],
     );
-    assert.isUndefined(await reported({ compaction: { enabled: false } }));
+    assert.deepEqual(await reported({ compaction: { enabled: false } }), [undefined, undefined]);
     // Pi before getSettings cannot say where it compacts.
-    assert.isUndefined(await reported(undefined));
+    assert.deepEqual(await reported(undefined), [undefined, undefined]);
   });
 
   it("uses a prepared compaction only while its cut is still current", async () => {
@@ -787,6 +802,7 @@ describe("Pi background compaction", () => {
       firstKeptEntryId: "e2",
       tokensBefore: 100_000,
       estimatedTokensAfter: 20_000,
+      usage: { input: 90_000, output: 2_000, cost: { total: 0.4 } },
       details: { readFiles: [] },
     };
     const hand = (value?: unknown) =>
@@ -837,6 +853,8 @@ describe("Pi background compaction", () => {
         summary: "Earlier work",
         firstKeptEntryId: "e2",
         tokensBefore: 150_000,
+        // Pi records it on the compaction entry, so its session totals bill the copy's call.
+        usage: prepared.usage,
         details: { readFiles: [] },
       },
     });
