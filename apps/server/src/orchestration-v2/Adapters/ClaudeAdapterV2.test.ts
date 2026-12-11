@@ -111,6 +111,10 @@ import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter"
 import type * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import * as ClaudeAdapterV2 from "./ClaudeAdapterV2.ts";
+import {
+  claudeCompactionCutPoint,
+  claudePreparedCompactionTail,
+} from "./claudePreparedCompaction.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderInstallationGate from "../../provider/ProviderInstallationGate.ts";
 import { withInlineContext } from "../ContextHandoffDelivery.ts";
@@ -2970,6 +2974,89 @@ describe("ClaudeAdapterV2 native fork", () => {
 });
 
 describe("ClaudeAdapterV2 background compaction", () => {
+  it("cuts only where every tool call has its result, and copies only a tail that answers its own calls", () => {
+    const sessionId = "44444444-4444-4444-8444-444444444444";
+    const copySessionId = "55555555-5555-4555-8555-555555555555";
+    const line = (
+      uuid: string,
+      parentUuid: string | null,
+      type: "user" | "assistant",
+      content: unknown,
+      stopReason?: string,
+    ) =>
+      JSON.stringify({
+        type,
+        uuid,
+        parentUuid,
+        sessionId,
+        isSidechain: false,
+        message:
+          type === "user"
+            ? { role: "user", content }
+            : { role: "assistant", content, stop_reason: stopReason ?? null },
+      });
+    const use = (id: string) => ({ type: "tool_use", id, name: "Bash", input: {} });
+    const result = (id: string) => ({ type: "tool_result", tool_use_id: id, content: "ok" });
+    // Two parallel calls whose results land one after the other on a straight chain.
+    const parallel = [
+      line("u0", null, "user", "Hi"),
+      line("a0", "u0", "assistant", [{ type: "text", text: "Hello" }], "end_turn"),
+      line("u1", "a0", "user", "Run both"),
+      line("a1", "u1", "assistant", [use("tool-a"), use("tool-b")], "tool_use"),
+      line("r1", "a1", "user", [result("tool-a")]),
+    ];
+    const finished = [
+      ...parallel,
+      line("r2", "r1", "user", [result("tool-b")]),
+      line("a2", "r2", "assistant", [{ type: "text", text: "Both ran" }], "end_turn"),
+    ];
+    assert.equal(claudeCompactionCutPoint(parallel.join("\n")), "a0");
+    assert.equal(claudeCompactionCutPoint(finished.join("\n")), "a2");
+
+    const copyAt = (cutPoint: string) =>
+      [
+        { type: "user", uuid: "c0", parentUuid: null, sessionId: copySessionId },
+        {
+          type: "assistant",
+          uuid: "c1",
+          parentUuid: "c0",
+          sessionId: copySessionId,
+          forkedFrom: { sessionId, messageUuid: cutPoint },
+        },
+        {
+          type: "system",
+          subtype: "compact_boundary",
+          uuid: "c2",
+          parentUuid: null,
+          sessionId: copySessionId,
+        },
+        {
+          type: "user",
+          uuid: "c3",
+          parentUuid: "c2",
+          isCompactSummary: true,
+          sessionId: copySessionId,
+        },
+      ]
+        .map((entry) => JSON.stringify(entry))
+        .join("\n");
+    let next = 0;
+    const tail = (source: ReadonlyArray<string>, cutPoint: string) =>
+      claudePreparedCompactionTail({
+        source: source.join("\n"),
+        copy: copyAt(cutPoint),
+        sourceSessionId: sessionId,
+        copySessionId,
+        cutPoint,
+        newUuid: () => `n${next++}`,
+      });
+    assert.lengthOf(tail(finished, "a0") ?? [], 5);
+    // A result whose call the summary replaced.
+    assert.isUndefined(tail(finished, "r1"));
+    // A call still waiting for its result.
+    assert.isUndefined(tail(parallel, "a0"));
+  });
+
   it.effect(
     "compacts a fork mid-turn, then moves the thread to it with the work done after the cut",
     () =>

@@ -7789,14 +7789,20 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             const live = yield* Ref.get(queryContext);
             const nativeThreadId = context.nativeThreadId;
             if (live?.nativeThreadId === nativeThreadId && live.query.autoCompactThreshold) {
+              const queryIdentity = live.selection.queryIdentity;
               yield* live.query.autoCompactThreshold.pipe(
                 Effect.timeout("15 seconds"),
-                Effect.tap((threshold) =>
-                  Effect.sync(() => {
-                    if (threshold === undefined) autoCompactThresholds.delete(nativeThreadId);
-                    else autoCompactThresholds.set(nativeThreadId, threshold);
-                  }),
+                Effect.flatMap((threshold) =>
+                  // A selection applied while this ran makes its answer the old model's.
+                  live.selection.queryIdentity === queryIdentity
+                    ? Effect.sync(() => {
+                        if (threshold === undefined) autoCompactThresholds.delete(nativeThreadId);
+                        else autoCompactThresholds.set(nativeThreadId, threshold);
+                      })
+                    : Effect.fail("stale"),
                 ),
+                // Tried again on the turn's next usage.
+                Effect.tapCause(() => Effect.sync(() => autoCompactThresholdReads.delete(context))),
                 Effect.ignore,
                 Effect.forkIn(sessionScope),
               );
@@ -15035,6 +15041,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             ),
           );
           live.selection = selection;
+          autoCompactThresholds.delete(live.nativeThreadId);
         });
         const applySelectionLive = (
           live: ClaudeLiveQueryContext,

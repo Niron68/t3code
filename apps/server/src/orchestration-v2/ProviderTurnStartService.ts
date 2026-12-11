@@ -719,6 +719,7 @@ export const layer: Layer.Layer<
       readonly discard: ProviderAdapter.ProviderAdapterV2SessionRuntime["discardPreparedCompaction"];
       readonly sessionThreshold: number | undefined;
       readonly compactionCommand: boolean;
+      readonly slashCommand: boolean;
       readonly run: OrchestrationV2Run;
       readonly rootNode: OrchestrationV2ExecutionNode;
       readonly attempt: OrchestrationV2RunAttempt;
@@ -756,6 +757,7 @@ export const layer: Layer.Layer<
         ? backgroundCompactionApplyReason({
             compaction,
             compactionCommand: input.compactionCommand,
+            slashCommand: input.slashCommand,
             usageByRun: providerThreadUsageByRun(input.projection, providerThread.id, run.ordinal),
             sessionThreshold: input.sessionThreshold,
           })
@@ -763,7 +765,7 @@ export const layer: Layer.Layer<
       // Kept for a later turn only while it still fits the session and nothing asked to compact.
       if (reason === null && matches && !input.compactionCommand) return "unused" as const;
       if (!(yield* backgroundCompactions.take(compaction))) return "unused" as const;
-      if (reason === null) {
+      if (reason === null || reason === "does_not_fit") {
         yield* discard;
         yield* Effect.logInfo("background compaction stale, compacting as before", logContext);
         return "unused" as const;
@@ -775,11 +777,14 @@ export const layer: Layer.Layer<
           modelSelection: compaction.modelSelection,
         })
         .pipe(
-          Effect.catchCause((cause) =>
-            Effect.logWarning("background compaction could not be applied", {
-              ...logContext,
-              cause,
-            }).pipe(Effect.as(null)),
+          Effect.onInterrupt(() => discard),
+          Effect.catchCauseIf(
+            (cause) => !Cause.hasInterruptsOnly(cause),
+            (cause) =>
+              Effect.logWarning("background compaction could not be applied", {
+                ...logContext,
+                cause,
+              }).pipe(Effect.as(null)),
           ),
         );
       if (applied === null) {
@@ -1698,6 +1703,8 @@ export const layer: Layer.Layer<
             Effect.undefined
           ),
           compactionCommand: isCompactionCommandMessage(providerMessage),
+          slashCommand:
+            !isCompactionCommandMessage(providerMessage) && isSlashCommandMessage(providerMessage),
           run,
           rootNode,
           attempt,
