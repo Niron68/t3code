@@ -138,6 +138,7 @@ async function registerOnce(overrideLiveActivities?: boolean): Promise<void> {
   const expected = generation;
   if (current === null) return;
   const liveActivitiesEnabled = overrideLiveActivities ?? isLiveActivitiesEnabled();
+  const notifyOnCompletion = readPreferences().notificationsOnlyWhenNeeded !== true;
   const build = t3Platform().getAppBuild();
   const isAndroid = build.apsEnvironment === "";
   const deviceId = loadOrCreateDeviceId();
@@ -174,7 +175,7 @@ async function registerOnce(overrideLiveActivities?: boolean): Promise<void> {
           notificationsEnabled: permission === "granted",
           notifyOnApproval: true,
           notifyOnInput: true,
-          notifyOnCompletion: true,
+          notifyOnCompletion,
           notifyOnFailure: true,
         },
       }
@@ -193,7 +194,7 @@ async function registerOnce(overrideLiveActivities?: boolean): Promise<void> {
           notificationsEnabled: permission === "granted",
           notifyOnApproval: true,
           notifyOnInput: true,
-          notifyOnCompletion: true,
+          notifyOnCompletion,
           notifyOnFailure: true,
         },
       };
