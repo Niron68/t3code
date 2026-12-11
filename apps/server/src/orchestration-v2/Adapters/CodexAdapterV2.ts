@@ -8649,7 +8649,6 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         /** Completes once the native thread is unloaded; Codex refuses a resume until then. */
         const unsubscribeNativeThread = Effect.fn("CodexAdapterV2.unsubscribeNativeThread")(
           function* (nativeThreadId: string) {
-            asyncCompactionLoadedWith.delete(nativeThreadId);
             // A resume may already wait on the pending entry; replacing it would strand that wait.
             const pending = threadClosings.get(nativeThreadId);
             const closing = pending ?? Deferred.makeUnsafe<void>();
@@ -8657,6 +8656,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             const { status } = yield* client.request("thread/unsubscribe", {
               threadId: nativeThreadId,
             });
+            asyncCompactionLoadedWith.delete(nativeThreadId);
             if (status === "notLoaded" || (status === "notSubscribed" && pending === undefined)) {
               if (threadClosings.get(nativeThreadId) === closing) {
                 threadClosings.delete(nativeThreadId);
