@@ -103,9 +103,9 @@ const messageIdOf = (entry: Entry) => {
 };
 
 /**
- * The chain after the cut plus parallel calls written as sibling branches, placed as Claude's
- * resume places them: after their message's last chain entry, calls then results. Undefined when
- * an off-chain call or result belongs to no message in the tail (a rewind).
+ * The chain after the cut plus parallel calls on sibling branches, placed as the SDK loader does:
+ * after the message's last chain entry, calls then results by timestamp; a result linked only by
+ * tool id joins only while its call is unanswered. Undefined for an unplaceable branch (rewind).
  */
 function tailWithParallelCalls(
   entries: ReadonlyArray<Entry>,
@@ -115,38 +115,77 @@ function tailWithParallelCalls(
 ): ReadonlyArray<Entry> | undefined {
   const tail = chain.slice(cutIndex + 1);
   const onChain = new Set(chain.map(uuidOf));
+  const seen = new Set<string>();
   const offChain = entries
     .slice(entries.findIndex((entry) => uuidOf(entry) === cutUuid) + 1)
-    .filter((entry) => isChainEntry(entry) && !onChain.has(uuidOf(entry)));
+    .filter((entry) => {
+      const uuid = uuidOf(entry);
+      if (!isChainEntry(entry) || onChain.has(uuid) || seen.has(uuid!)) return false;
+      seen.add(uuid!);
+      return true;
+    });
   if (offChain.length === 0) return tail;
   const anchors = new Map<string, Entry>();
   for (const entry of tail) {
     const id = messageIdOf(entry);
     if (id !== undefined) anchors.set(id, entry);
   }
+  const groupOf = new Map<string, string>();
   const callOwners = new Map<string, string>();
   for (const entry of [...tail, ...offChain]) {
     const id = messageIdOf(entry);
-    if (id !== undefined) for (const call of blockIds(entry, "tool_use")) callOwners.set(call, id);
+    if (id === undefined) continue;
+    groupOf.set(uuidOf(entry)!, id);
+    for (const call of blockIds(entry, "tool_use")) callOwners.set(call, id);
   }
-  const placed = new Map<Entry, { calls: Array<Entry>; results: Array<Entry> }>();
-  for (const entry of offChain) {
-    const results = blockIds(entry, "tool_result");
-    const isAssistant = field(entry, "type") === "assistant";
-    if (!isAssistant && results.length === 0) continue;
-    const owners = new Set(
-      isAssistant ? [messageIdOf(entry)] : results.map((id) => callOwners.get(id)),
-    );
-    const [owner] = owners;
-    const anchor = owners.size === 1 && owner !== undefined ? anchors.get(owner) : undefined;
-    if (anchor === undefined) return undefined;
-    const group = placed.get(anchor) ?? { calls: [], results: [] };
+  const answered = new Set(chain.flatMap((entry) => blockIds(entry, "tool_result")));
+  const placed = new Map<
+    Entry,
+    { calls: Array<Entry>; direct: Array<Entry>; linked: Array<Entry> }
+  >();
+  const groupAt = (anchor: Entry) => {
+    const group = placed.get(anchor) ?? { calls: [], direct: [], linked: [] };
     placed.set(anchor, group);
-    (isAssistant ? group.calls : group.results).push(entry);
+    return group;
+  };
+  for (const entry of offChain) {
+    if (field(entry, "type") === "assistant") {
+      const id = messageIdOf(entry);
+      const anchor = id === undefined ? undefined : anchors.get(id);
+      if (anchor === undefined) return undefined;
+      groupAt(anchor).calls.push(entry);
+      continue;
+    }
+    const results = blockIds(entry, "tool_result");
+    if (results.length === 0) continue;
+    const parent = field(entry, "parentUuid");
+    const parentGroup = typeof parent === "string" ? groupOf.get(parent) : undefined;
+    const owners = new Set(results.map((id) => callOwners.get(id)));
+    const [owner] = owners;
+    const id = parentGroup ?? (owners.size === 1 ? owner : undefined);
+    const anchor = id === undefined ? undefined : anchors.get(id);
+    if (anchor === undefined) return undefined;
+    const group = groupAt(anchor);
+    (parentGroup === undefined ? group.linked : group.direct).push(entry);
   }
+  const byTime = (left: Entry, right: Entry) =>
+    String(field(left, "timestamp") ?? "").localeCompare(String(field(right, "timestamp") ?? ""));
   return tail.flatMap((entry) => {
     const group = placed.get(entry);
-    return group === undefined ? [entry] : [entry, ...group.calls, ...group.results];
+    if (group === undefined) return [entry];
+    for (const result of group.direct)
+      for (const id of blockIds(result, "tool_result")) answered.add(id);
+    const linked = group.linked.filter((result) => {
+      const ids = blockIds(result, "tool_result");
+      if (ids.every((id) => answered.has(id))) return false;
+      for (const id of ids) answered.add(id);
+      return true;
+    });
+    return [
+      entry,
+      ...group.calls.toSorted(byTime),
+      ...[...group.direct, ...linked].toSorted(byTime),
+    ];
   });
 }
 
@@ -207,14 +246,21 @@ export function claudePreparedCompactionTail(input: {
 
   const tail = tailWithParallelCalls(sourceEntries, sourceChain, cutIndex, input.cutPoint);
   if (tail === undefined) return undefined;
-  // The tail must answer every call it makes and make every call it answers. A call left without
-  // its result, such as one a Stop cut off, falls back too.
+  // Every call in the tail gets exactly one result after it and no entry repeats, or the copy
+  // would not match what Claude loads. A call a Stop cut off falls back too.
   const calls = new Set<string>();
   const results = new Set<string>();
+  const uuids = new Set<string>();
   for (const entry of tail) {
-    for (const id of blockIds(entry, "tool_use")) calls.add(id);
+    const uuid = uuidOf(entry)!;
+    if (uuids.has(uuid)) return undefined;
+    uuids.add(uuid);
+    for (const id of blockIds(entry, "tool_use")) {
+      if (calls.has(id)) return undefined;
+      calls.add(id);
+    }
     for (const id of blockIds(entry, "tool_result")) {
-      if (!calls.has(id)) return undefined;
+      if (!calls.has(id) || results.has(id)) return undefined;
       results.add(id);
     }
   }

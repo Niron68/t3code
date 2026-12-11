@@ -739,7 +739,14 @@ export const layer: Layer.Layer<
         runId: run.id,
         providerThreadId: providerThread.id,
       };
-      const discard = input.discard?.(compaction.prepared) ?? Effect.void;
+      // Once only: the cleanup below discards whatever a path did not commit.
+      let discarded = false;
+      let switchCommitted = false;
+      const discard = Effect.suspend(() => {
+        if (discarded) return Effect.void;
+        discarded = true;
+        return input.discard?.(compaction.prepared) ?? Effect.void;
+      });
       const enabled = yield* serverSettings.getSettings.pipe(
         Effect.map((settings) => settings.backgroundCompactionEnabled),
         Effect.orElseSucceed(() => false),
@@ -879,6 +886,7 @@ export const layer: Layer.Layer<
             }),
         );
         if (reason === "compaction_command") {
+          // The commit and its record are one step, so the cleanup cannot miss a commit.
           const committed = yield* settleRunBeforeStart({
             run,
             rootNode,
@@ -894,7 +902,10 @@ export const layer: Layer.Layer<
             providerThreadUpdate: { ...switched, status: "idle" },
             beforeWrite: claim,
             additionalEvents: carriedHandoffs,
-          });
+          }).pipe(
+            Effect.tap((ok) => Effect.sync(() => (switchCommitted = ok))),
+            Effect.uninterruptible,
+          );
           if (dropped) return yield* stale;
           if (!committed) yield* discard;
           yield* Effect.logInfo("background compaction applied", {
@@ -948,13 +959,18 @@ export const layer: Layer.Layer<
           ...carriedHandoffs,
         ];
         if (!(yield* claim)) return yield* stale;
-        const written = yield* eventSink.writeIfRunCurrent({
-          threadId: run.threadId,
-          runId: run.id,
-          activeAttemptId: attempt.id,
-          expectedStatus: "starting",
-          events,
-        });
+        const written = yield* eventSink
+          .writeIfRunCurrent({
+            threadId: run.threadId,
+            runId: run.id,
+            activeAttemptId: attempt.id,
+            expectedStatus: "starting",
+            events,
+          })
+          .pipe(
+            Effect.tap((result) => Effect.sync(() => (switchCommitted = result.committed))),
+            Effect.uninterruptible,
+          );
         if (!written.committed) yield* discard;
         yield* Effect.logInfo("background compaction applied", {
           ...logContext,
@@ -965,17 +981,20 @@ export const layer: Layer.Layer<
       });
       // Taken and its release installed with no interruption point between them.
       return yield* Effect.uninterruptibleMask((restore) =>
-        backgroundCompactions
-          .take(compaction)
-          .pipe(
-            Effect.flatMap((taken) =>
-              taken
-                ? restore(applyTaken).pipe(
-                    Effect.ensuring(backgroundCompactions.release(compaction)),
-                  )
-                : Effect.succeed("unused" as const),
-            ),
+        backgroundCompactions.take(compaction).pipe(
+          Effect.flatMap((taken) =>
+            taken
+              ? restore(applyTaken).pipe(
+                  // Every exit that did not commit the switch leaves the copy unused.
+                  Effect.ensuring(
+                    Effect.suspend(() => (switchCommitted ? Effect.void : discard)).pipe(
+                      Effect.andThen(backgroundCompactions.release(compaction)),
+                    ),
+                  ),
+                )
+              : Effect.succeed("unused" as const),
           ),
+        ),
       );
     });
 
