@@ -97,19 +97,58 @@ const compactedAfter = (entries: ReadonlyArray<Entry>, uuid: string) => {
   return index < 0 || entries.slice(index + 1).some(isCompactionEntry);
 };
 
-// Parallel tool calls can leave a result on a branch beside the newest entry's chain. Claude's
-// resume still loads it, so a tail that follows the chain alone would drop it.
-const branchedAfter = (
+const messageIdOf = (entry: Entry) => {
+  const id = field(field(entry, "message"), "id");
+  return field(entry, "type") === "assistant" && typeof id === "string" ? id : undefined;
+};
+
+/**
+ * The chain after the cut plus parallel calls written as sibling branches, placed as Claude's
+ * resume places them: after their message's last chain entry, calls then results. Undefined when
+ * an off-chain call or result belongs to no message in the tail (a rewind).
+ */
+function tailWithParallelCalls(
   entries: ReadonlyArray<Entry>,
   chain: ReadonlyArray<Entry>,
-  uuid: string,
-) => {
+  cutIndex: number,
+  cutUuid: string,
+): ReadonlyArray<Entry> | undefined {
+  const tail = chain.slice(cutIndex + 1);
   const onChain = new Set(chain.map(uuidOf));
-  const index = entries.findIndex((entry) => uuidOf(entry) === uuid);
-  return entries
-    .slice(index + 1)
-    .some((entry) => isChainEntry(entry) && !onChain.has(uuidOf(entry)));
-};
+  const offChain = entries
+    .slice(entries.findIndex((entry) => uuidOf(entry) === cutUuid) + 1)
+    .filter((entry) => isChainEntry(entry) && !onChain.has(uuidOf(entry)));
+  if (offChain.length === 0) return tail;
+  const anchors = new Map<string, Entry>();
+  for (const entry of tail) {
+    const id = messageIdOf(entry);
+    if (id !== undefined) anchors.set(id, entry);
+  }
+  const callOwners = new Map<string, string>();
+  for (const entry of [...tail, ...offChain]) {
+    const id = messageIdOf(entry);
+    if (id !== undefined) for (const call of blockIds(entry, "tool_use")) callOwners.set(call, id);
+  }
+  const placed = new Map<Entry, { calls: Array<Entry>; results: Array<Entry> }>();
+  for (const entry of offChain) {
+    const results = blockIds(entry, "tool_result");
+    const isAssistant = field(entry, "type") === "assistant";
+    if (!isAssistant && results.length === 0) continue;
+    const owners = new Set(
+      isAssistant ? [messageIdOf(entry)] : results.map((id) => callOwners.get(id)),
+    );
+    const [owner] = owners;
+    const anchor = owners.size === 1 && owner !== undefined ? anchors.get(owner) : undefined;
+    if (anchor === undefined) return undefined;
+    const group = placed.get(anchor) ?? { calls: [], results: [] };
+    placed.set(anchor, group);
+    (isAssistant ? group.calls : group.results).push(entry);
+  }
+  return tail.flatMap((entry) => {
+    const group = placed.get(entry);
+    return group === undefined ? [entry] : [entry, ...group.calls, ...group.results];
+  });
+}
 
 /** The newest completed entry on the session's active branch, the point to copy it at. */
 export function claudeCompactionCutPoint(transcript: string): string | undefined {
@@ -138,7 +177,7 @@ export function claudeCompactionCutPoint(transcript: string): string | undefined
 
 /**
  * The lines that append the source's work after `cutPoint` to the compacted copy, or undefined
- * when the source no longer continues from the cut (compacted, rewound, branched) or an entry is not one
+ * when the source no longer continues from the cut (compacted, rewound) or an entry is not one
  * this understands. Each appended entry is re-chained after the copy's newest entry and records
  * the source entry it came from, as Claude's own fork does.
  */
@@ -157,13 +196,7 @@ export function claudePreparedCompactionTail(input: {
     return undefined;
   }
   const cutIndex = sourceChain.findIndex((entry) => uuidOf(entry) === input.cutPoint);
-  if (
-    cutIndex < 0 ||
-    compactedAfter(sourceEntries, input.cutPoint) ||
-    branchedAfter(sourceEntries, sourceChain, input.cutPoint)
-  ) {
-    return undefined;
-  }
+  if (cutIndex < 0 || compactedAfter(sourceEntries, input.cutPoint)) return undefined;
   const copiedCut = copyEntries.findLastIndex(
     (entry) => field(field(entry, "forkedFrom"), "messageUuid") === input.cutPoint,
   );
@@ -172,7 +205,8 @@ export function claudePreparedCompactionTail(input: {
   let parentUuid = copyHead === undefined ? undefined : uuidOf(copyHead);
   if (parentUuid === undefined) return undefined;
 
-  const tail = sourceChain.slice(cutIndex + 1);
+  const tail = tailWithParallelCalls(sourceEntries, sourceChain, cutIndex, input.cutPoint);
+  if (tail === undefined) return undefined;
   // The tail must answer every call it makes and make every call it answers. A call left without
   // its result, such as one a Stop cut off, falls back too.
   const calls = new Set<string>();
