@@ -353,6 +353,34 @@ export function QueuedRunsControl({
                 onOpenThread={props.onOpenThread}
                 onImageExpand={props.onImageExpand}
               >
+                {item.serverIndex !== null && queued.length > 1 && !isEditing ? (
+                  <span className="flex opacity-0 transition-opacity duration-200 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover/queued:opacity-100">
+                    {(["up", "down"] as const).map((direction) => (
+                      <SharedTooltipTrigger
+                        key={direction}
+                        render={
+                          <Button
+                            size="icon-xs"
+                            variant="ghost-muted"
+                            aria-label={direction === "up" ? gt`Move up` : gt`Move down`}
+                            disabled={
+                              busyRunId !== null ||
+                              (direction === "up"
+                                ? item.serverIndex === 0
+                                : item.serverIndex === queued.length - 1)
+                            }
+                            onClick={() => {
+                              if (item.runId !== null) void move(item.runId, direction);
+                            }}
+                          />
+                        }
+                        label={direction === "up" ? gt`Move up` : gt`Move down`}
+                      >
+                        {direction === "up" ? <ChevronUpIcon /> : <ChevronDownIcon />}
+                      </SharedTooltipTrigger>
+                    ))}
+                  </span>
+                ) : null}
                 {canSendRun(item.startsOwnTurn, item.stopBlocksPromotion) && !isEditing ? (
                   <>
                     <SharedTooltipTrigger
@@ -426,34 +454,6 @@ export function QueuedRunsControl({
                   </>
                 ) : (
                   <>
-                    {item.serverIndex !== null && queued.length > 1 ? (
-                      <span className="flex opacity-0 transition-opacity duration-200 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover/queued:opacity-100">
-                        {(["up", "down"] as const).map((direction) => (
-                          <SharedTooltipTrigger
-                            key={direction}
-                            render={
-                              <Button
-                                size="icon-xs"
-                                variant="ghost-muted"
-                                aria-label={direction === "up" ? gt`Move up` : gt`Move down`}
-                                disabled={
-                                  busyRunId !== null ||
-                                  (direction === "up"
-                                    ? item.serverIndex === 0
-                                    : item.serverIndex === queued.length - 1)
-                                }
-                                onClick={() => {
-                                  if (item.runId !== null) void move(item.runId, direction);
-                                }}
-                              />
-                            }
-                            label={direction === "up" ? gt`Move up` : gt`Move down`}
-                          >
-                            {direction === "up" ? <ChevronUpIcon /> : <ChevronDownIcon />}
-                          </SharedTooltipTrigger>
-                        ))}
-                      </span>
-                    ) : null}
                     {/* The span keeps the tooltip, and its reason, on a disabled button. */}
                     <SharedTooltipTrigger
                       render={<span className="flex shrink-0" />}
