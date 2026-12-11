@@ -311,7 +311,8 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
       !(
         event.key === "Escape" &&
         (input.threadFindActive ||
-          pane.ownerDocument.querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR) !== null)
+          pane.ownerDocument.querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR) !== null ||
+          pane.ownerDocument.querySelector(COMPOSER_STASH_DRAWER_SELECTOR) !== null)
       );
     if (command && (SIDE_CHAT_OWN_COMMANDS.has(command) || stopsOwnThread))
       run = input.commands[command];

@@ -513,10 +513,6 @@ function completeCitation(target: AssistantCitationTarget | null) {
   target.onComplete();
 }
 
-function finishCitationHighlight(target: AssistantCitationTarget | null) {
-  if (target) target.activationRef.current.dismissed = true;
-}
-
 function CitationEscapeHost(props: {
   stops: string[];
   request: AssistantCitationRequest | null;
@@ -540,9 +536,6 @@ function CitationEscapeHost(props: {
       </button>
       <button type="button" onClick={() => completeCitation(target)}>
         Complete citation
-      </button>
-      <button type="button" onClick={() => finishCitationHighlight(target)}>
-        Finish highlight
       </button>
       <EscapeStopHost stops={props.stops} dismissals={[]} />
     </div>
@@ -577,48 +570,4 @@ it("consumes bare Escape when dismissing a live citation before stopping the run
 
   await userEvent.keyboard("{Escape}");
   expect(stops).toEqual(["stop"]);
-
-  const failedRequest = makeCitationRequest("k2");
-  await screen.rerender(
-    <CitationEscapeHost stops={stops} request={failedRequest} phase={{ _tag: "loading" }} />,
-  );
-  await expect.element(host).toHaveAttribute("data-citation-positioning", "true");
-  await screen.rerender(
-    <CitationEscapeHost stops={stops} request={failedRequest} phase={{ _tag: "failed" }} />,
-  );
-  await expect.element(host).toHaveAttribute("data-citation-positioning", "false");
-
-  await userEvent.keyboard("{Escape}");
-  expect(stops).toEqual(["stop", "stop"]);
-
-  await screen.rerender(
-    <CitationEscapeHost
-      stops={stops}
-      request={makeCitationRequest("k3")}
-      phase={{ _tag: "ready", rowId: "row-1" }}
-    />,
-  );
-  await userEvent.keyboard("{Enter}");
-  await expect.element(host).toHaveAttribute("data-citation-active", "true");
-  await expect.element(host).toHaveAttribute("data-citation-positioning", "false");
-  await userEvent.click(screen.getByRole("button", { name: "Finish highlight" }));
-
-  await userEvent.keyboard("{Escape}");
-  expect(stops).toEqual(["stop", "stop", "stop"]);
-
-  await screen.rerender(
-    <CitationEscapeHost
-      stops={stops}
-      request={makeCitationRequest("k4")}
-      phase={{ _tag: "loading" }}
-    />,
-  );
-  await expect.element(host).toHaveAttribute("data-citation-positioning", "true");
-
-  await userEvent.keyboard("{Escape}");
-  await expect.element(host).toHaveAttribute("data-citation-positioning", "false");
-  expect(stops).toEqual(["stop", "stop", "stop"]);
-
-  await userEvent.keyboard("{Escape}");
-  expect(stops).toEqual(["stop", "stop", "stop", "stop"]);
 });

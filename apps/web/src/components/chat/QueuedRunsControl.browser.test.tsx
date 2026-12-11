@@ -60,16 +60,13 @@ vi.mock(import("../../state/threads"), async (importOriginal) => {
   };
 });
 
-vi.mock(import("../../state/use-atom-command"), async (importOriginal) => {
-  const { AsyncResult } = await import("effect/reactivity");
-  return {
-    ...(await importOriginal()),
-    useAtomCommand: (() => async () => {
-      state.commandCalls += 1;
-      return state.commandResult ?? AsyncResult.success(undefined);
-    }) as never,
-  };
-});
+vi.mock(import("../../state/use-atom-command"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  useAtomCommand: (() => async () => {
+    state.commandCalls += 1;
+    return state.commandResult;
+  }) as never,
+}));
 
 vi.mock(import("../../assets/assetUrls"), async (importOriginal) => ({
   ...(await importOriginal()),
@@ -86,7 +83,7 @@ import { QueuedRunsControl, type QueuedRunsControlHandle } from "./QueuedRunsCon
 
 function setup() {
   state.workflow = null;
-  state.commandResult = AsyncResult.success(undefined);
+  state.commandResult = undefined;
   state.commandCalls = 0;
 }
 
