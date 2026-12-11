@@ -16707,67 +16707,68 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             ...(cause === undefined ? {} : { cause }),
           });
 
+        // A child of the session's scope, so closing the session also ends a copy's process.
+        const scopedInSession = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+          Effect.flatMap(Scope.fork(sessionScope), (scope) => effect.pipe(Scope.use(scope)));
+
         // Runs /compact on a fork in its own process, opened like the live one.
-        const compactCopy = Effect.fnUntraced(
-          function* (live: ClaudeLiveQueryContext, threadId: ThreadId, copyNativeThreadId: string) {
-            const {
-              sessionId: _sessionId,
-              resume: _resume,
-              resumeSessionAt: _resumeSessionAt,
-              canUseTool: _canUseTool,
-              onUserDialog: _onUserDialog,
-              supportedDialogKinds: _supportedDialogKinds,
-              onElicitation: _onElicitation,
-              hooks: _hooks,
-              effort: _effort,
-              ...shared
-            } = live.options;
-            const query = yield* Effect.acquireRelease(
-              queryRunner.open({
-                threadId,
-                providerSessionId: input.providerSessionId,
-                untracked: true,
-                options: {
-                  ...shared,
-                  model: live.selection.apiModelId,
-                  ...(live.selection.effort === undefined
-                    ? {}
-                    : {
-                        effort: live.selection.effort as NonNullable<ClaudeQueryOptions["effort"]>,
-                      }),
-                  promptSuggestions: false,
-                  resume: copyNativeThreadId,
-                },
-              }),
-              (opened) => opened.close.pipe(Effect.ignore),
-            );
-            yield* query.offer(makeClaudeUserMessage({ text: "/compact" }));
-            return yield* query.messages.pipe(
-              Stream.takeUntil((message) => message.type === "result"),
-              Stream.runFold(
-                () => ({ compacted: false, afterTokenCount: undefined as number | undefined }),
-                (state, message) => {
-                  if (message.type === "system" && message.subtype === "compact_boundary") {
-                    const postTokens = message.compact_metadata.post_tokens;
-                    return {
-                      compacted: true,
-                      afterTokenCount:
-                        typeof postTokens === "number" &&
-                        Number.isFinite(postTokens) &&
-                        postTokens > 0
-                          ? Math.round(postTokens)
-                          : undefined,
-                    };
-                  }
-                  return state;
-                },
-              ),
-            );
-            // A child of the session's scope, so closing the session also ends the copy's process.
-          },
-          (effect) =>
-            Effect.flatMap(Scope.fork(sessionScope), (scope) => effect.pipe(Scope.use(scope))),
-        );
+        const compactCopy = Effect.fnUntraced(function* (
+          live: ClaudeLiveQueryContext,
+          threadId: ThreadId,
+          copyNativeThreadId: string,
+        ) {
+          const {
+            sessionId: _sessionId,
+            resume: _resume,
+            resumeSessionAt: _resumeSessionAt,
+            canUseTool: _canUseTool,
+            onUserDialog: _onUserDialog,
+            supportedDialogKinds: _supportedDialogKinds,
+            onElicitation: _onElicitation,
+            hooks: _hooks,
+            effort: _effort,
+            ...shared
+          } = live.options;
+          const query = yield* Effect.acquireRelease(
+            queryRunner.open({
+              threadId,
+              providerSessionId: input.providerSessionId,
+              untracked: true,
+              options: {
+                ...shared,
+                model: live.selection.apiModelId,
+                ...(live.selection.effort === undefined
+                  ? {}
+                  : { effort: live.selection.effort as NonNullable<ClaudeQueryOptions["effort"]> }),
+                promptSuggestions: false,
+                resume: copyNativeThreadId,
+              },
+            }),
+            (opened) => opened.close.pipe(Effect.ignore),
+          );
+          yield* query.offer(makeClaudeUserMessage({ text: "/compact" }));
+          return yield* query.messages.pipe(
+            Stream.takeUntil((message) => message.type === "result"),
+            Stream.runFold(
+              () => ({ compacted: false, afterTokenCount: undefined as number | undefined }),
+              (state, message) => {
+                if (message.type === "system" && message.subtype === "compact_boundary") {
+                  const postTokens = message.compact_metadata.post_tokens;
+                  return {
+                    compacted: true,
+                    afterTokenCount:
+                      typeof postTokens === "number" &&
+                      Number.isFinite(postTokens) &&
+                      postTokens > 0
+                        ? Math.round(postTokens)
+                        : undefined,
+                  };
+                }
+                return state;
+              },
+            ),
+          );
+        }, scopedInSession);
 
         const prepareCompaction = Effect.fn("ClaudeAdapterV2.prepareCompaction")(
           function* (prepareInput: {
