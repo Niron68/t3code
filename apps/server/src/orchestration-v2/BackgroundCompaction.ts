@@ -129,7 +129,7 @@ export function providerThreadUsageByRun(
   const compactedAt = Math.max(
     -Infinity,
     ...projection.turnItems.flatMap((item) => {
-      const ordinal = ordinalOf.get(item.runId);
+      const ordinal = item.runId === null ? undefined : ordinalOf.get(item.runId);
       return item.type === "compaction" &&
         item.providerThreadId === providerThreadId &&
         ordinal !== undefined &&
