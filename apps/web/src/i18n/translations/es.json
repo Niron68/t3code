@@ -17455,7 +17455,7 @@
   "1fdf38562bbcf86e": "Muestra un mensaje siguiente previsto en el cuadro de mensaje vacío tras un turno de Claude o Codex. Tab lo usa. Cada uno es una solicitud extra en caché de tu plan. Requiere Codex 0.165+. Los hilos de Claude se actualizan al reiniciar.",
   "ab8c13ed56c1c28b": "Sugerir el siguiente prompt",
   "1014cfe7025cfac2": "Compacta el contexto de un hilo mientras el agente sigue trabajando, así los hilos dejan de esperarlo. En pruebas, pausas de 7 a 16 segundos bajaron a menos de 20 milisegundos.",
-  "71c6463326234e24": "Funciona con Codex y Claude.",
+  "8365dfe9dbc3fe71": "Funciona con Codex, Claude, Pi y OpenCode 1.x.",
   "bfe8496c33b2169d": "Compactación en segundo plano",
   "4674823505f89562": "Los agentes acceden a los servidores MCP HTTP a través de T3 Code, que inicia sesión en ellos y mantiene la sesión fuera de la configuración del agente. Los servidores con sesión iniciada en otro lugar vuelven a iniciarla aquí. Los hilos abiertos cambian cuando su agente se reinicia.",
   "889c35cc22f62748": "Pasarela MCP",
