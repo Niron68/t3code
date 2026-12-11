@@ -237,6 +237,7 @@ export function CollapsedComposerStopAction({
         stopPhase={stopPhase}
         canOperateThread={canOperateThread}
         insidePendingAction={false}
+        stopShortcutLabel={null}
         preserveComposerFocusOnPointerDown
         onStopRequested={() => setStopPhase("pending")}
         onInterrupt={onInterrupt}
