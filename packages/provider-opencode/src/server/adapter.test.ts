@@ -3904,7 +3904,10 @@ describe("OpenCodeAdapterV2", () => {
           sourceRevert: false,
           onPrompt: async () => changeSource(),
         };
-        const harness = yield* makeBackgroundCompactionHarness(`late-${change}`, fixture);
+        const harness = yield* makeBackgroundCompactionHarness(
+          `late-${change.replaceAll(" ", "-")}`,
+          fixture,
+        );
         changeSource = () => {
           if (change === "rewinds") fixture.sourceRevert = true;
           else
