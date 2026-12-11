@@ -2382,7 +2382,7 @@
   "852caba091be79ab": "Auf einem Mac neue Worktrees aus einem im T3-Home-Ordner zwischengespeicherten Checkout klonen, statt jede Datei zu schreiben. Verwendet den normalen Git-Checkout, wenn das nicht geht. Beim Ausschalten wird der Cache gelöscht.",
   "bfe8496c33b2169d": "Komprimierung im Hintergrund",
   "1014cfe7025cfac2": "Komprimiert den Kontext eines Threads, während der Agent weiterarbeitet, sodass Threads nicht mehr darauf warten. In Tests sanken Pausen von 7 bis 16 Sekunden auf unter 20 Millisekunden.",
-  "fb58f730b77a862c": "Funktioniert mit Codex.",
+  "71c6463326234e24": "Funktioniert mit Codex und Claude.",
   "6bcab932555ed08c": "Berichte gehen an das T3-Team. Ein von dir angeforderter Bericht wird dir zuerst in einer Karte mit einer Übersicht der letzten Runden angezeigt. Aktiviere dort „Unterhaltung mitsenden“, um die Nachrichten der Runden hinzuzufügen, um die es im Bericht geht.",
   "e16a9dad2a2b646f": "Verbinde eine Umgebung, um ihre Betas auszuprobieren.",
   "115808deb6cce3ae": "Beta: Agenten-Feedback",

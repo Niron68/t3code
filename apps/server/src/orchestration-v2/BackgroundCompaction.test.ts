@@ -25,7 +25,6 @@ import {
   backgroundCompactionMatches,
   invalidatesBackgroundCompaction,
   providerThreadUsageByRun,
-  shouldPrepareBackgroundCompaction,
   type BackgroundCompactionSource,
   type PreparedBackgroundCompaction,
 } from "./BackgroundCompaction.ts";
@@ -54,7 +53,6 @@ const compaction: PreparedBackgroundCompaction = {
     nativeThreadId: "native-copy",
     sourceNativeThreadId: "native-source",
     cutPoint: "cut-uuid",
-    modelSelection,
     afterTokenCount: 8_000,
   },
 };
@@ -121,19 +119,6 @@ const event = (
     payload,
   }) as OrchestrationV2DomainEvent;
 
-describe("shouldPrepareBackgroundCompaction", () => {
-  it("starts at 65% of the harness's compaction point and never without one", () => {
-    expect(shouldPrepareBackgroundCompaction(usage(43_549, 0))).toBe(false);
-    expect(shouldPrepareBackgroundCompaction(usage(43_550, 0))).toBe(true);
-    const { autoCompactThreshold: _threshold, ...unknownPoint } = usage(190_000, 0);
-    expect(shouldPrepareBackgroundCompaction(unknownPoint)).toBe(false);
-    expect(shouldPrepareBackgroundCompaction(undefined)).toBe(false);
-    // With no window configured, the point the live session reports.
-    expect(shouldPrepareBackgroundCompaction(unknownPoint, 367_000)).toBe(false);
-    expect(shouldPrepareBackgroundCompaction(unknownPoint, 167_000)).toBe(true);
-  });
-});
-
 describe("invalidatesBackgroundCompaction", () => {
   it("drops the compaction once the session moves on", () => {
     const otherNative = {
@@ -179,6 +164,13 @@ describe("invalidatesBackgroundCompaction", () => {
       event("thread.provider-switched", {}),
       event("thread.archived", {}),
       event("thread.deleted", {}),
+      // Force stop or an idle release ends the session the copy was made on.
+      event("provider-session.detached", {
+        providerSessionId: source.providerSessionId,
+        detachedAt: now,
+      }),
+      event("provider-session.updated", { id: source.providerSessionId, status: "stopped" }),
+      event("provider-session.updated", { id: source.providerSessionId, status: "error" }),
     ];
     for (const movedOn of moved) {
       expect(invalidatesBackgroundCompaction(source, movedOn), movedOn.type).toBe(true);
@@ -193,6 +185,11 @@ describe("invalidatesBackgroundCompaction", () => {
         providerThreadId: ProviderThreadId.make("other"),
       }),
       event("thread.archived", {}, ThreadId.make("other-thread")),
+      event("provider-session.detached", {
+        providerSessionId: ProviderSessionId.make("other-session"),
+        detachedAt: now,
+      }),
+      event("provider-session.updated", { id: source.providerSessionId, status: "running" }),
     ];
     for (const kept of unchanged) {
       expect(invalidatesBackgroundCompaction(source, kept), kept.type).toBe(false);
@@ -236,19 +233,30 @@ describe("backgroundCompactionApplyReason", () => {
     // 50,000 after the last run, which grew by 10,000: 60,000 stays under 67,000.
     const growing = [usage(40_000, 1), usage(50_000, 2)];
     expect(
-      backgroundCompactionApplyReason({ compaction, compactionCommand: true, usageByRun: growing }),
+      backgroundCompactionApplyReason({
+        compaction,
+        compactionCommand: true,
+        slashCommand: false,
+        usageByRun: growing,
+      }),
     ).toBe("compaction_command");
     expect(
       backgroundCompactionApplyReason({
         compaction,
         compactionCommand: false,
+        slashCommand: false,
         usageByRun: growing,
       }),
     ).toBeNull();
     // 60,000 after a run that grew by 10,000 reaches it.
     const due = [usage(50_000, 1), usage(60_000, 2)];
     expect(
-      backgroundCompactionApplyReason({ compaction, compactionCommand: false, usageByRun: due }),
+      backgroundCompactionApplyReason({
+        compaction,
+        compactionCommand: false,
+        slashCommand: false,
+        usageByRun: due,
+      }),
     ).toBe("compaction_due");
     // The same numbers with the point known only from the session.
     const withoutPoint = due.map(({ autoCompactThreshold: _point, ...rest }) => rest);
@@ -256,13 +264,33 @@ describe("backgroundCompactionApplyReason", () => {
       backgroundCompactionApplyReason({
         compaction,
         compactionCommand: false,
+        slashCommand: false,
         usageByRun: withoutPoint,
+      }),
+    ).toBeNull();
+    // Without a known point the copy cannot be shown to fit, even for /compact.
+    expect(
+      backgroundCompactionApplyReason({
+        compaction,
+        compactionCommand: true,
+        slashCommand: false,
+        usageByRun: withoutPoint,
+      }),
+    ).toBeNull();
+    // `/compact <focus>` and `/clear` run on the session as it is.
+    expect(
+      backgroundCompactionApplyReason({
+        compaction,
+        compactionCommand: false,
+        slashCommand: true,
+        usageByRun: due,
       }),
     ).toBeNull();
     expect(
       backgroundCompactionApplyReason({
         compaction,
         compactionCommand: false,
+        slashCommand: false,
         usageByRun: withoutPoint,
         sessionThreshold: 67_000,
       }),
@@ -272,6 +300,7 @@ describe("backgroundCompactionApplyReason", () => {
       backgroundCompactionApplyReason({
         compaction,
         compactionCommand: false,
+        slashCommand: false,
         usageByRun: [usage(66_000, 2)],
       }),
     ).toBeNull();
@@ -283,6 +312,7 @@ describe("backgroundCompactionApplyReason", () => {
       backgroundCompactionApplyReason({
         compaction,
         compactionCommand: true,
+        slashCommand: false,
         usageByRun: [usage(60_000, 2)],
       }),
     ).toBe("compaction_command");
@@ -294,9 +324,10 @@ describe("backgroundCompactionApplyReason", () => {
       backgroundCompactionApplyReason({
         compaction: bloated,
         compactionCommand: true,
+        slashCommand: false,
         usageByRun: [usage(60_000, 2)],
       }),
-    ).toBeNull();
+    ).toBe("does_not_fit");
   });
 });
 
@@ -336,35 +367,46 @@ describe("providerThreadUsageByRun", () => {
             turn("other", "attempt-2", usage(1_000, 4), ProviderThreadId.make("other")),
             turn("t3", "attempt-3", usage(46_000, 5)),
           ],
+          turnItems: [],
         },
         providerThreadId,
         3,
       ).map((entry) => entry.usedTokens),
     ).toEqual([30_000, 45_000]);
+
+    // 40k, 80k rolled back, 50k: the line of history grew by 10k.
+    const history = [run(1), run(2, { status: "rolled_back" }), run(3), run(4)];
+    const historyAttempts = history.map((source) => ({
+      id: source.activeAttemptId!,
+      runId: source.id,
+    })) as never;
+    const historyTurns = [
+      turn("h1", "attempt-1", usage(40_000, 1)),
+      turn("h2", "attempt-2", usage(80_000, 2)),
+      turn("h3", "attempt-3", usage(50_000, 3)),
+    ];
+    const used = (turnItems: never) =>
+      providerThreadUsageByRun(
+        { runs: history, attempts: historyAttempts, providerTurns: historyTurns, turnItems },
+        providerThreadId,
+        4,
+      ).map((entry) => entry.usedTokens);
+    expect(used([] as never)).toEqual([40_000, 50_000]);
+    // A compaction in run 3 starts the count over there.
+    expect(
+      used([{ type: "compaction", runId: RunId.make("run-3"), providerThreadId }] as never),
+    ).toEqual([50_000]);
   });
 });
 
 describe("BackgroundCompactions", () => {
-  it.effect(
-    "holds one compaction per provider thread, taken once and never revived once dropped",
-    () =>
-      Effect.gen(function* () {
-        const compactions = yield* BackgroundCompactionService.BackgroundCompactions;
-        expect(yield* compactions.begin(source)).toBe(true);
-        expect(yield* compactions.begin({ ...source })).toBe(false);
-        expect(yield* compactions.ready(providerThreadId)).toBeUndefined();
-        expect(yield* compactions.finish(source, compaction.prepared)).toBe(true);
-        const ready = yield* compactions.ready(providerThreadId);
-        expect(ready?.prepared).toEqual(compaction.prepared);
-        expect(yield* compactions.take(ready!)).toBe(true);
-        expect(yield* compactions.take(ready!)).toBe(false);
-
-        expect(yield* compactions.begin(source)).toBe(true);
-        yield* compactions.dropWhere(
-          (candidate) => candidate.providerThreadId === providerThreadId,
-        );
-        expect(yield* compactions.finish(source, compaction.prepared)).toBe(false);
-        expect(yield* compactions.has(providerThreadId)).toBe(false);
-      }).pipe(Effect.provide(BackgroundCompactionService.layer)),
+  it.effect("never revives a compaction dropped while it was being prepared", () =>
+    Effect.gen(function* () {
+      const compactions = yield* BackgroundCompactionService.BackgroundCompactions;
+      expect(yield* compactions.begin(source)).toBe(true);
+      yield* compactions.dropWhere((candidate) => candidate.providerThreadId === providerThreadId);
+      expect(yield* compactions.finish(source, compaction.prepared)).toBe(false);
+      expect(yield* compactions.has(providerThreadId)).toBe(false);
+    }).pipe(Effect.provide(BackgroundCompactionService.layer)),
   );
 });

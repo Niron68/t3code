@@ -16,6 +16,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
+import { modelSelectionsEqual } from "@t3tools/shared/model";
 
 import { forkParked } from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -138,6 +139,32 @@ export const make = Effect.gen(function* () {
     }
   });
 
+  // An event that came between prepare's reads and its entry found nothing to drop, so the
+  // state it changed is read again once the entry exists.
+  const stillCurrent = Effect.fnUntraced(
+    function* (source: BackgroundCompactionSource, runId: RunId) {
+      if (!(yield* enabled)) return false;
+      const run = yield* projections.getRun(source.appThreadId, runId);
+      const { providerThreads } = yield* projections.getThreadRecords(
+        source.appThreadId,
+        ["providerThreads"],
+        { providerThreadIds: [source.providerThreadId] },
+      );
+      const providerThread = providerThreads.find(
+        (candidate) => candidate.id === source.providerThreadId,
+      );
+      return (
+        run?.status === "running" &&
+        run.providerThreadId === source.providerThreadId &&
+        modelSelectionsEqual(run.modelSelection, source.modelSelection) &&
+        providerThread?.providerSessionId === source.providerSessionId &&
+        providerThread.nativeThreadRef?.nativeId === source.sourceNativeThreadId &&
+        (!source.headUnsetAtCut || providerThread.nativeConversationHeadRef === null)
+      );
+    },
+    Effect.orElseSucceed(() => false),
+  );
+
   const prepare = Effect.fn("BackgroundCompactionService.prepare")(
     function* (input: {
       readonly threadId: ThreadId;
@@ -190,6 +217,10 @@ export const make = Effect.gen(function* () {
         usedTokensAtCut: input.usedTokens,
       };
       if (!(yield* compactions.begin(source))) return;
+      if (!(yield* stillCurrent(source, run.id))) {
+        yield* compactions.dropWhere((candidate) => candidate === source);
+        return;
+      }
       yield* Effect.logInfo("background compaction started", {
         threadId: input.threadId,
         providerThreadId: providerThread.id,
@@ -232,10 +263,14 @@ export const make = Effect.gen(function* () {
         ),
       );
     },
-    Effect.catchCause((cause) => Effect.logWarning("background compaction skipped", { cause })),
+    Effect.catchCauseIf(
+      (cause) => !Cause.hasInterruptsOnly(cause),
+      (cause) => Effect.logWarning("background compaction skipped", { cause }),
+    ),
   );
 
   const start = Effect.fn("BackgroundCompactionService.start")(function* () {
+    const scope = yield* Effect.scope;
     const preparing = yield* FiberMap.make<ProviderThreadId>();
     // Provider threads whose session cannot prepare one; a session change may add the ability.
     const unsupported = new Set<ProviderThreadId>();
@@ -272,14 +307,30 @@ export const make = Effect.gen(function* () {
       }
       return yield* session.value.compactionThreshold?.(target.nativeThreadId) ?? Effect.undefined;
     });
+    // A harness without applyPreparedCompaction uses the copy in place, so its compaction item
+    // means the copy is in use or used up; clearing it then would race the harness.
+    const consumedInPlace = Effect.fnUntraced(function* (
+      entry: PreparedBackgroundCompaction,
+      event: OrchestrationV2DomainEvent | undefined,
+    ) {
+      if (event?.type !== "turn-item.updated" || event.payload.type !== "compaction") return false;
+      const session = yield* providerSessions
+        .get(entry.providerSessionId)
+        .pipe(Effect.orElseSucceed(() => Option.none()));
+      return Option.isSome(session) && session.value.applyPreparedCompaction === undefined;
+    });
     const drop = Effect.fnUntraced(function* (
       predicate: (source: BackgroundCompactionSource) => boolean,
       reason: string,
+      event?: OrchestrationV2DomainEvent,
     ) {
       for (const entry of yield* compactions.dropWhere(predicate)) {
         const { appThreadId, providerThreadId } = sourceOf(entry);
         yield* FiberMap.remove(preparing, providerThreadId);
-        if (entry.state === "ready") yield* discard(entry);
+        // Forked: a busy harness can take seconds, and every thread's events wait on this loop.
+        if (entry.state === "ready" && !(yield* consumedInPlace(entry, event))) {
+          yield* Effect.forkIn(discard(entry), scope);
+        }
         yield* Effect.logInfo("background compaction dropped", {
           threadId: appThreadId,
           providerThreadId,
@@ -288,7 +339,7 @@ export const make = Effect.gen(function* () {
       }
     });
     const onEvent = Effect.fnUntraced(function* (event: OrchestrationV2DomainEvent) {
-      yield* drop((source) => invalidatesBackgroundCompaction(source, event), event.type);
+      yield* drop((source) => invalidatesBackgroundCompaction(source, event), event.type, event);
       if (
         event.type === "provider-session.attached" ||
         event.type === "provider-session.updated" ||

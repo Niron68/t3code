@@ -2416,7 +2416,7 @@
   "852caba091be79ab": "No Mac, clona novos worktrees a partir de um checkout em cache na pasta T3 home em vez de gravar cada arquivo. Usa o checkout normal do Git quando não consegue. Desativar exclui o cache.",
   "bfe8496c33b2169d": "Compactação em segundo plano",
   "1014cfe7025cfac2": "Compacta o contexto de uma thread enquanto o agente continua trabalhando, para que as threads não esperem mais por isso. Nos testes, pausas de 7 a 16 segundos caíram para menos de 20 milissegundos.",
-  "fb58f730b77a862c": "Funciona com Codex.",
+  "71c6463326234e24": "Funciona com Codex e Claude.",
   "6bcab932555ed08c": "Os relatórios vão para a equipe do T3. Um relatório que você pede é mostrado primeiro para você em um cartão, com um resumo dos turnos recentes. Ative \"Incluir a conversa\" nele para adicionar as mensagens dos turnos de que o relatório trata.",
   "e16a9dad2a2b646f": "Conecte um ambiente para experimentar os betas dele.",
   "115808deb6cce3ae": "Beta: Feedback dos agentes",

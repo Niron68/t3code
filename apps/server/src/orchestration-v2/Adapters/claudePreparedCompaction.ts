@@ -21,8 +21,7 @@ const isCompactionEntry = (entry: Entry) =>
   (field(entry, "type") === "system" && field(entry, "subtype") === "compact_boundary") ||
   field(entry, "isCompactSummary") === true;
 
-// A tool result, or an assistant message that ended without calling a tool. A cut inside a tool
-// call makes the summary report that step as failed.
+// A tool result, or an assistant message that ended without calling a tool.
 const isCompletedEntry = (entry: Entry) => {
   const message = field(entry, "message");
   const content = field(message, "content");
@@ -37,6 +36,15 @@ const isCompletedEntry = (entry: Entry) => {
     typeof stopReason === "string" &&
     stopReason !== "tool_use"
   );
+};
+
+const blockIds = (entry: Entry, type: "tool_use" | "tool_result") => {
+  const content = field(field(entry, "message"), "content");
+  if (!Array.isArray(content)) return [];
+  return content.flatMap((block) => {
+    const id = field(block, type === "tool_use" ? "id" : "tool_use_id");
+    return field(block, "type") === type && typeof id === "string" ? [id] : [];
+  });
 };
 
 /** The transcript's entries, or undefined when a line other than a half-written last one is not JSON. */
@@ -60,17 +68,21 @@ function parseTranscript(text: string): ReadonlyArray<Entry> | undefined {
 
 /** The active branch from its first entry to the newest one, following `parentUuid`. */
 function activeChain(entries: ReadonlyArray<Entry>): ReadonlyArray<Entry> | undefined {
+  // Other entries with an id, such as progress, can sit between two chain entries; the walk
+  // passes through them without keeping them, as Claude's own fork does.
   const byUuid = new Map<string, Entry>();
   let head: Entry | undefined;
   for (const entry of entries) {
-    if (!isChainEntry(entry)) continue;
-    byUuid.set(uuidOf(entry)!, entry);
-    head = entry;
+    const uuid = uuidOf(entry);
+    if (uuid === undefined || field(entry, "isSidechain") === true) continue;
+    byUuid.set(uuid, entry);
+    if (isChainEntry(entry)) head = entry;
   }
   const chain: Array<Entry> = [];
+  let steps = 0;
   for (let entry = head; entry !== undefined;) {
-    chain.push(entry);
-    if (chain.length > byUuid.size) return undefined;
+    if (isChainEntry(entry)) chain.push(entry);
+    if (++steps > byUuid.size) return undefined;
     const parent = field(entry, "parentUuid");
     if (parent === null) break;
     if (typeof parent !== "string") return undefined;
@@ -104,7 +116,22 @@ export function claudeCompactionCutPoint(transcript: string): string | undefined
   const entries = parseTranscript(transcript);
   const chain = entries === undefined ? undefined : activeChain(entries);
   if (entries === undefined || chain === undefined) return undefined;
-  const cut = chain.findLast(isCompletedEntry);
+  // Every tool call up to the cut must have its result by then, or the tail would carry a result
+  // whose call the summary replaced. A result on a sibling branch counts: the fork keeps it.
+  const position = new Map(entries.map((entry, index) => [entry, index]));
+  const answered = new Set<string>();
+  const open = new Set<string>();
+  let read = 0;
+  let cut: Entry | undefined;
+  for (const entry of chain) {
+    for (const at = position.get(entry)!; read <= at; read++) {
+      if (field(entries[read]!, "isSidechain") === true) continue;
+      for (const id of blockIds(entries[read]!, "tool_result")) answered.add(id);
+    }
+    for (const id of blockIds(entry, "tool_use")) open.add(id);
+    for (const id of open) if (answered.has(id)) open.delete(id);
+    if (open.size === 0 && isCompletedEntry(entry)) cut = entry;
+  }
   const cutUuid = cut === undefined ? undefined : uuidOf(cut);
   return cutUuid === undefined || compactedAfter(entries, cutUuid) ? undefined : cutUuid;
 }
@@ -146,6 +173,18 @@ export function claudePreparedCompactionTail(input: {
   if (parentUuid === undefined) return undefined;
 
   const tail = sourceChain.slice(cutIndex + 1);
+  // The tail must answer every call it makes and make every call it answers. A call left without
+  // its result, such as one a Stop cut off, falls back too.
+  const calls = new Set<string>();
+  const results = new Set<string>();
+  for (const entry of tail) {
+    for (const id of blockIds(entry, "tool_use")) calls.add(id);
+    for (const id of blockIds(entry, "tool_result")) {
+      if (!calls.has(id)) return undefined;
+      results.add(id);
+    }
+  }
+  if (results.size !== calls.size) return undefined;
   const copiedUuids = new Map<string, string>();
   const lines: Array<string> = [];
   for (const entry of tail) {

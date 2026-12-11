@@ -79,6 +79,14 @@ export function invalidatesBackgroundCompaction(
         event.threadId === source.appThreadId &&
         !modelSelectionsEqual(event.payload.modelSelection, source.modelSelection)
       );
+    // A prepare runs on its session's process, and a copy applies only through that session.
+    case "provider-session.detached":
+      return event.payload.providerSessionId === source.providerSessionId;
+    case "provider-session.updated":
+      return (
+        event.payload.id === source.providerSessionId &&
+        (event.payload.status === "stopped" || event.payload.status === "error")
+      );
     case "thread.archived":
     case "thread.deleted":
     case "thread.provider-switched":
@@ -105,16 +113,38 @@ export function backgroundCompactionMatches(
   );
 }
 
-/** The last reported usage of each earlier run on the provider thread, oldest run first. */
+/**
+ * The last reported usage of each earlier run on the provider thread, oldest run first. Only runs
+ * still in the history count, and none from before its latest compaction.
+ */
 export function providerThreadUsageByRun(
-  projection: Pick<OrchestrationV2ThreadProjection, "runs" | "attempts" | "providerTurns">,
+  projection: Pick<
+    OrchestrationV2ThreadProjection,
+    "runs" | "attempts" | "providerTurns" | "turnItems"
+  >,
   providerThreadId: ProviderThreadId,
   beforeRunOrdinal: number,
 ): ReadonlyArray<OrchestrationV2ProviderTurnTokenUsage> {
+  const ordinalOf = new Map(projection.runs.map((run) => [run.id, run.ordinal]));
+  const compactedAt = Math.max(
+    -Infinity,
+    ...projection.turnItems.flatMap((item) => {
+      const ordinal = item.runId === null ? undefined : ordinalOf.get(item.runId);
+      return item.type === "compaction" &&
+        item.providerThreadId === providerThreadId &&
+        ordinal !== undefined &&
+        ordinal < beforeRunOrdinal
+        ? [ordinal]
+        : [];
+    }),
+  );
   const runOrdinalByAttempt = new Map(
     projection.attempts.flatMap((attempt) => {
       const run = projection.runs.find((candidate) => candidate.id === attempt.runId);
-      return run === undefined || run.ordinal >= beforeRunOrdinal
+      return run === undefined ||
+        run.status === "rolled_back" ||
+        run.ordinal >= beforeRunOrdinal ||
+        run.ordinal < compactedAt
         ? []
         : [[attempt.id, run.ordinal] as const];
     }),
@@ -139,23 +169,27 @@ export function providerThreadUsageByRun(
 }
 
 /**
- * Why the starting run should switch to the prepared compaction, or null to leave it for later.
- * A compaction the run asks for always takes it. Any other run takes it only when the previous
- * run's growth would carry it past the harness's compaction point. Either way it must leave the
- * session below that point once the work since the cut is added back.
+ * Why the starting run switches to the copy, `does_not_fit` once it never can, or null for later.
+ * A bare /compact takes it, other slash commands never do, and other runs only when the last
+ * run's growth would pass the compaction point. The copy plus the tail must stay below a known
+ * point.
  */
 export function backgroundCompactionApplyReason(input: {
   readonly compaction: PreparedBackgroundCompaction;
   readonly compactionCommand: boolean;
+  /** A native slash command other than a bare compaction, such as `/compact <focus>` or `/clear`. */
+  readonly slashCommand: boolean;
   readonly usageByRun: ReadonlyArray<OrchestrationV2ProviderTurnTokenUsage>;
   readonly sessionThreshold?: number | undefined;
-}): "compaction_command" | "compaction_due" | null {
+}): "compaction_command" | "compaction_due" | "does_not_fit" | null {
+  if (input.slashCommand) return null;
   const latest = input.usageByRun.at(-1);
   const threshold = latest?.autoCompactThreshold ?? input.sessionThreshold;
   const afterTokenCount = input.compaction.prepared.afterTokenCount;
-  if (latest !== undefined && threshold !== undefined && afterTokenCount !== undefined) {
+  if (afterTokenCount !== undefined) {
+    if (latest === undefined || threshold === undefined) return null;
     const tailTokens = Math.max(0, latest.usedTokens - input.compaction.usedTokensAtCut);
-    if (afterTokenCount + tailTokens >= threshold) return null;
+    if (afterTokenCount + tailTokens >= threshold) return "does_not_fit";
   }
   if (input.compactionCommand) return "compaction_command";
   const previous = input.usageByRun.at(-2);
