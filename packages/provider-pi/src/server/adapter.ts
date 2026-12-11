@@ -761,6 +761,9 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
       // Pi rejects every prompt while it compacts, including compaction an
       // extension starts after the turn settled. Hold prompts until it ends.
       let nativeCompacting = false;
+      // Extension commands run even mid-compaction, so a clear then could pull the summary out
+      // from under it; it waits for compaction_end instead.
+      let clearPreparedAfterCompaction = false;
       const heldPrompts: Array<PiPromptSend> = [];
       // Prompts sent before the pump observed compaction_start are rejected
       // after it; they precede every prompt held since.
@@ -2988,6 +2991,13 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
               if (event["type"] === "compaction_start") nativeCompacting = true;
               if (event["type"] === "compaction_end") {
                 nativeCompacting = false;
+                if (clearPreparedAfterCompaction) {
+                  clearPreparedAfterCompaction = false;
+                  yield* handPreparedCompaction(undefined).pipe(
+                    Effect.ignore,
+                    Effect.forkIn(scope),
+                  );
+                }
                 // Send before the handler can probe settlement, so Pi sees the
                 // prompt first. Prompts whose turn ended or is stopping are dropped.
                 rejectedHeldCount = 0;
@@ -3169,6 +3179,16 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         }
       });
 
+      // A clear during Pi's own compaction waits for compaction_end; session_compact clears too.
+      const clearPreparedCompaction = Effect.suspend(() => {
+        if (closed) return Effect.void;
+        if (nativeCompacting) {
+          clearPreparedAfterCompaction = true;
+          return Effect.void;
+        }
+        return handPreparedCompaction(undefined).pipe(Effect.ignore);
+      });
+
       // Pi's own compaction on a copy of the session, handed to T3's extension in the live Pi,
       // which uses it the next time Pi compacts. The live session keeps working meanwhile.
       const prepareCompaction = Effect.fn("PiAdapter.prepareCompaction")(
@@ -3215,7 +3235,9 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             const lastLine = new TextDecoder().decode(
               bytes.subarray(bytes.lastIndexOf(10, end - 1) + 1, Math.max(end, 0)),
             );
-            const leafId = recordString(Option.getOrUndefined(decodeSessionLine(lastLine)), "id");
+            const leafId = readPiSessionEntry(
+              Option.getOrUndefined(decodeSessionLine(lastLine)),
+            )?.[0];
             if (end === -1 || leafId === undefined) {
               return yield* protocolError("Pi's session has nothing to compact");
             }
@@ -3272,9 +3294,19 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             if (!(yield* backgroundCompactionEnabled)) {
               return yield* protocolError("Background compaction turned off");
             }
+            // The copy took minutes; a summary for another file or model must not reach Pi.
+            const now = yield* request({ type: "get_state" });
+            const nowModel = recordField(now, "model");
+            if (
+              recordString(now, "sessionFile") !== sessionFile ||
+              `${recordString(nowModel, "provider")}/${recordString(nowModel, "id")}` !== modelKey
+            ) {
+              return yield* protocolError("Pi changed session or model while the copy compacted");
+            }
             handed = true;
             yield* handPreparedCompaction({
               sessionFile,
+              model: modelKey,
               leafId,
               summary,
               firstKeptEntryId,
@@ -3300,9 +3332,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             Effect.onInterrupt(() => Fiber.interrupt(fiber)),
             // A summary the live Pi may hold must not outlive a prepare that did not return it.
             Effect.onExit((exit) =>
-              Exit.isSuccess(exit) || !handed
-                ? Effect.void
-                : handPreparedCompaction(undefined).pipe(Effect.ignore),
+              Exit.isSuccess(exit) || !handed ? Effect.void : clearPreparedCompaction,
             ),
           );
         },
@@ -3323,8 +3353,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
       const discardPreparedCompaction = Effect.fn("PiAdapter.discardPreparedCompaction")(
         // Clears whatever the live Pi holds, even after a switch, so it cannot surface on a switch back.
         function* (_prepared: ProviderAdapter.ProviderAdapterV2PreparedCompaction) {
-          if (closed) return;
-          yield* handPreparedCompaction(undefined);
+          yield* clearPreparedCompaction;
         },
         (effect) => Effect.ignore(effect),
       );

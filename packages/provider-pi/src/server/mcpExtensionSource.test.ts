@@ -801,6 +801,7 @@ describe("Pi background compaction", () => {
     const { handlers, commands } = await load({});
     const prepared = {
       sessionFile: "/s/live.jsonl",
+      model: "openai/big",
       leafId: "e3",
       summary: "Earlier work",
       firstKeptEntryId: "e2",
@@ -821,6 +822,7 @@ describe("Pi background compaction", () => {
         customInstructions?: string;
         sessionFile?: string;
         tokensBefore?: number;
+        modelId?: string;
       } = {},
     ) =>
       handlers.get("session_before_compact")!(
@@ -835,7 +837,7 @@ describe("Pi background compaction", () => {
           reason: "threshold",
         },
         {
-          model: { contextWindow: 200_000 },
+          model: { provider: "openai", id: overrides.modelId ?? "big", contextWindow: 200_000 },
           sessionManager: { getSessionFile: () => overrides.sessionFile ?? prepared.sessionFile },
         },
       );
@@ -847,6 +849,7 @@ describe("Pi background compaction", () => {
       { branchEntries: [entry("e1"), entry("e2"), entry("e5")] },
       { branchEntries: [...branch, entry("c1", "compaction")] },
       { customInstructions: "Focus on tests" },
+      { modelId: "small" },
       // 20k after the copy's compaction plus 170k since its cut does not fit under 183,616.
       { tokensBefore: 270_000 },
     ]) {
@@ -866,6 +869,13 @@ describe("Pi background compaction", () => {
     assert.isUndefined(compact());
     await hand(prepared);
     await hand();
+    assert.isUndefined(compact());
+    // A native /model drops it; switching back does not bring it back.
+    await hand(prepared);
+    handlers.get("model_select")!(
+      { model: { provider: "openai", id: "small", contextWindow: 32_000 } },
+      { ui: { setStatus: () => undefined } },
+    );
     assert.isUndefined(compact());
   });
 });

@@ -427,7 +427,11 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     );
   };
   pi.on("agent_start", (_event, ctx) => reportCompactionPoint(ctx.model, ctx));
-  pi.on("model_select", (event, ctx) => reportCompactionPoint(event.model, ctx));
+  pi.on("model_select", (event, ctx) => {
+    // A summary another model wrote is not this model's compaction.
+    preparedCompaction = undefined;
+    reportCompactionPoint(event.model, ctx);
+  });
   pi.registerCommand(COMPACTION_POINT_COMMAND, {
     description: "Report where Pi compacts, for T3 Code's background compaction",
     handler: async (_args, ctx) => {
@@ -441,6 +445,7 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   // branch with no compaction after them.
   type PreparedCompaction = {
     sessionFile: string;
+    model: string;
     leafId: string;
     summary: string;
     firstKeptEntryId: string;
@@ -465,6 +470,7 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   pi.on("session_before_compact", (event, ctx) => {
     const prepared = preparedCompaction;
     if (prepared === undefined || event.customInstructions) return;
+    if (ctx.model?.provider + "/" + ctx.model?.id !== prepared.model) return;
     if (ctx.sessionManager.getSessionFile() !== prepared.sessionFile) return;
     const entries = event.branchEntries;
     const leaf = entries.findIndex((entry) => entry.id === prepared.leafId);
