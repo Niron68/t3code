@@ -16005,7 +16005,16 @@
   "e05df18a60c4310e": "Politique partagée",
   "1a242d5421628927": "Détermine si le travail en arrière-plan peut s’exécuter après le déclenchement d’un intervalle abonné.",
   "77fdf9a4e5c0285d": "Actualiser l’état des branches distantes en arrière-plan.",
-  "f611fca39aa67e8f": [["count", "plural", { "one": "seconde", "other": "secondes" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "seconde",
+        "other": "secondes"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "Intervalle de santé des fournisseurs",
   "bae66b38e31db722": "Actualise la disponibilité, les versions et l’état d’authentification des fournisseurs. Les mises à jour du catalogue de modèles suivent les vérifications de mise à jour des fournisseurs.",
   "4105164e21ea3baf": "Moniteur d’alimentation de l’hôte",
@@ -23414,5 +23423,58 @@
   "906ff163a619191c": "Utiliser plutôt un code d’appairage",
   "fd57ce952a2aa416": "facultatif",
   "22061727f95c9104": "Script de contrôle",
-  "b751a2090c6d9411": "S'exécute avant chaque exécution planifiée. L'agent ne démarre que si le script se termine avec 0."
+  "b751a2090c6d9411": "S'exécute avant chaque exécution planifiée. L'agent ne démarre que si le script se termine avec 0.",
+  "5b8d53a7d899f036": "Plugins mis à jour",
+  "de6263c014f8cfad": "Rechargez la fenêtre pour utiliser les nouvelles versions.",
+  "18f1e8702212dd5c": "Cette page de plugin n’est pas disponible. Activez son plugin dans les Réglages, puis rechargez.",
+  "12f3d38a8b4605a8": "Impossible d’enregistrer ce réglage",
+  "60b330d6c0b5f65c": "Plugins",
+  "c1e6e5de235e1e3b": "Actualiser les plugins",
+  "c44966e510640f5c": "Cet appareil n’a pas de serveur T3 Code local.",
+  "d463a2003eccf648": "Impossible de lister les plugins",
+  "3cb57d1a946c5697": "Chargement des plugins…",
+  "b103f7da35397008": "Aucun plugin installé",
+  "38347ce8d55a6b5e": "Ajoutez un dossier contenant un t3-plugin.json dans ~/.t3/plugins sur cette machine, puis actualisez.",
+  "8604c09b7f8c387c": ["serveur : ", ["status"]],
+  "8c38207bede4dd3b": "pas de code d’interface",
+  "50877fff3da9b809": ["interface ", ["hash"]],
+  "9be56584e61e6653": "actif dans cette fenêtre",
+  "d1630e42ffbc53f1": ["méthodes : ", ["methods"]],
+  "74796b20ff736ffd": ["outils d’agent : ", ["tools"]],
+  "172b5c8098962d9a": ["Activer ", ["name"], " dans cette fenêtre"],
+  "ec6ad193bd18074c": "Cela n’a pas fonctionné",
+  "630ff1dfc65834cc": "Activés ailleurs",
+  "a82e34f7a05b7a3d": "Plugins que cet appareil exécute mais que ce serveur ne liste pas : venant d’un autre environnement, ou supprimés depuis.",
+  "20376cc30b77a24b": [
+    "Les plugins se trouvent dans ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "~/.t3/plugins/<id>/"
+    },
+    " sur un serveur. Leur code serveur s’y exécute dès leur installation. Leur code d’interface s’exécute dans cette fenêtre, avec un accès complet à T3 Code, uniquement après que vous l’avez activé ici, et uniquement dans la version activée."
+  ],
+  "92246c6ed66fe3d4": "Recharger pour appliquer",
+  "323cf842f9621e03": [
+    "Dans cette fenêtre : ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "b50dab506f5c0a57": [
+    "Le serveur a la version ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ; vous avez activé ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    "."
+  ],
+  "6b1da89bf7daab6e": "Mettre à jour",
+  "6cbff1e5d6379c5e": "Mise à jour auto"
 }

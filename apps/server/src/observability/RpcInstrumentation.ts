@@ -222,6 +222,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.pluginsList]: "plugins",
   [WS_METHODS.pluginsGetWebBundle]: "plugins",
   [WS_METHODS.pluginsCall]: "plugins",
+  [WS_METHODS.pluginsUpdateSettings]: "plugins",
   [WS_METHODS.workspaceApproveLayoutCommands]: "workspace",
   [WS_METHODS.filesystemGetMetadata]: "workspace",
   [WS_METHODS.agentSessionsScan]: "workspace",

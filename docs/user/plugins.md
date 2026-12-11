@@ -1,6 +1,6 @@
 # Plugins
 
-Plugins add features to T3 Code or change its interface. A plugin can add command palette entries, replace or wrap almost any part of the interface, add CSS, react to events such as a thread settling, and run code on the server that its interface can call.
+Plugins add features to T3 Code or change its interface. A plugin can replace or wrap almost any part of the interface, add pages, command palette entries with shortcuts, CSS and settings, give agents new tools, react to events such as a thread settling, and run code on the server that its interface can call.
 
 > **Only install plugins you trust.** A plugin's server code runs with the same access as your T3 Code server. Its interface code runs in your T3 Code window, where it can read your conversations and act as you.
 
@@ -8,7 +8,7 @@ Plugins add features to T3 Code or change its interface. A plugin can add comman
 
 1. Put the plugin's folder in `~/.t3/plugins/` on the machine that runs the server. The folder name must match the plugin's `id`. To use another folder, set `T3CODE_PLUGINS`.
 2. The server loads it on its next start, or as soon as **Settings → Plugins** is opened or refreshed. It reloads a plugin whenever its files change.
-3. In **Settings → Plugins**, turn the plugin on, then choose **Reload to apply**.
+3. In **Settings → Plugins**, turn the plugin on, then choose **Reload to apply**. A plugin's settings appear under it on the same page.
 
 Each device enables a plugin's interface code on its own. A device runs the exact version it enabled. When the server has a newer version, the page offers **Update**. Turn on **Auto-update** to take new versions without asking; they apply on the next reload.
 
@@ -26,11 +26,16 @@ A plugin is a folder with a `t3-plugin.json`:
   "description": "What it does.",
   "apiVersion": 1,
   "server": "server.mjs",
-  "web": "web.js"
+  "web": "web.js",
+  "settings": {
+    "greeting": { "type": "string", "title": "Greeting", "default": "Hello" },
+    "loud": { "type": "boolean", "title": "Shout", "default": false },
+    "mode": { "type": "string", "title": "Mode", "enum": ["short", "long"], "default": "short" }
+  }
 }
 ```
 
-`server` and `web` are both optional. [`examples/plugins/hello-plugin`](../../examples/plugins/hello-plugin) uses every feature below.
+`server`, `web` and `settings` are all optional. A setting's `type` is `string`, `number` or `boolean`; a string can have `enum` (a picker) or `multiline: true`. The server keeps the values, and both halves of the plugin read them. [`examples/plugins/hello-plugin`](../../examples/plugins/hello-plugin) uses every feature below.
 
 ### Server code
 
@@ -41,6 +46,12 @@ export default {
   setup(ctx) {
     ctx.rpc.handle("ping", (input) => ({ pong: true, input }));
     ctx.on("thread.run_settled", (event) => ctx.log.info("settled", event.threadId));
+    ctx.tools.add({
+      name: "word_count",
+      description: "Counts the words in text.",
+      inputSchema: { type: "object", properties: { text: { type: "string" } } },
+      handler: ({ text }) => ({ words: text.split(/\s+/).filter(Boolean).length }),
+    });
     ctx.onDispose(() => {
       /* close what you opened */
     });
@@ -48,16 +59,18 @@ export default {
 };
 ```
 
-| `ctx`                    |                                                                                                                                                                                                |
-| ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `id`, `dir`              | The plugin's id and folder.                                                                                                                                                                    |
-| `dataDir`                | A folder for the plugin's own files. It is kept across updates.                                                                                                                                |
-| `rpc.handle(method, fn)` | A method the plugin's interface code can call. `fn` may be async; its result must be JSON.                                                                                                     |
-| `on(type, fn)`           | Runs `fn` for each milestone of that type, or for all of them with `"*"`. Types include `thread.run_settled`, `thread.needs_input`, `thread.input_resolved`, `pr.watch_wake` and `workflow.*`. |
-| `onDispose(fn)`          | Runs when the plugin unloads: on edit, removal or server shutdown.                                                                                                                             |
-| `log.info/warn/error`    | Writes to the server's log.                                                                                                                                                                    |
+| `ctx`                                                     |                                                                                                                                                                                                |
+| --------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`, `dir`                                               | The plugin's id and folder.                                                                                                                                                                    |
+| `dataDir`                                                 | A folder for the plugin's own files. It is kept across updates.                                                                                                                                |
+| `rpc.handle(method, fn)`                                  | A method the plugin's interface code can call. `fn` may be async; its result must be JSON.                                                                                                     |
+| `on(type, fn)`                                            | Runs `fn` for each milestone of that type, or for all of them with `"*"`. Types include `thread.run_settled`, `thread.needs_input`, `thread.input_resolved`, `pr.watch_wake` and `workflow.*`. |
+| `tools.add({ name, description, inputSchema?, handler })` | A tool agents can use. Agents list plugin tools with `t3_plugin_tools_list` and call them with `t3_plugin_tool_call`. `name` uses lowercase letters, digits and underscores.                   |
+| `settings.get()`, `settings.onChange(fn)`                 | The current settings, defaults filled in, and a listener for changes made in Settings.                                                                                                         |
+| `onDispose(fn)`                                           | Runs when the plugin unloads: on edit, removal or server shutdown.                                                                                                                             |
+| `log.info/warn/error`                                     | Writes to the server's log.                                                                                                                                                                    |
 
-Call `rpc.handle` and `on` during setup. A helper file the server module imports keeps its first version until the server restarts; edits to the entry file reload right away.
+Call `rpc.handle`, `on` and `tools.add` during setup. A helper file the server module imports keeps its first version until the server restarts; edits to the entry file reload right away.
 
 ### Interface code
 
@@ -92,20 +105,25 @@ T3.definePlugin({
 
 When bundling with Vite, esbuild or Rollup, map `react` to `T3.React`, `react-dom` to `T3.ReactDOM` and `react/jsx-runtime` to `T3.jsxRuntime`, and output an IIFE.
 
-| `api`                                                            |                                                                                                                                                                                                  |
-| ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `components.override(id, factory)`                               | Replaces an interface component. `factory` gets the current implementation and returns the new one. Call it during `activate`; overrides apply from the next render on and stay for the session. |
-| `components.rendered()`                                          | The ids of components that have rendered so far, to find what to override.                                                                                                                       |
-| `commands.register({ id, title, description?, keywords?, run })` | Adds a command palette entry. Returns a function that removes it.                                                                                                                                |
-| `styles.add(css)`                                                | Adds a stylesheet. Returns a function that removes it.                                                                                                                                           |
-| `server.call(method, input?)`                                    | Calls a method from the plugin's server code.                                                                                                                                                    |
-| `notify({ title, description?, type? })`                         | Shows a toast.                                                                                                                                                                                   |
-| `React`, `environmentId`, `log`                                  |                                                                                                                                                                                                  |
+| `api`                                                                       |                                                                                                                                                                                                             |
+| --------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `components.override(id, factory)`                                          | Replaces an interface component. `factory` gets the current implementation and returns the new one. Call it during `activate`; overrides apply from the next render on and stay for the session.            |
+| `components.rendered()`                                                     | The ids of components that have rendered so far, to find what to override.                                                                                                                                  |
+| `commands.register({ id, title, description?, keywords?, shortcut?, run })` | Adds a command palette entry. `shortcut` is like `mod+shift+k`, where `mod` is ⌘ on macOS and Ctrl elsewhere. Returns a function that removes it.                                                           |
+| `pages.register({ id, title, component })`, `pages.open(id)`                | A full page at `/plugins/<plugin id>/<id>`, also listed in the command palette.                                                                                                                             |
+| `slots.add(slot, component)`                                                | Renders a component in a named place: `app.overlay` (always mounted), `sidebar.footer`, or `chat.header` (props `environmentId`, `threadId`, `title`). Slots stay put across updates better than overrides. |
+| `settings.current`, `settings.get()`, `settings.set(values)`                | `current` is the values as of the last connection, ready during `activate`. `get` and `set` reach the server; `set` takes `null` to reset a value.                                                          |
+| `styles.add(css)`                                                           | Adds a stylesheet. Returns a function that removes it.                                                                                                                                                      |
+| `server.call(method, input?)`                                               | Calls a method from the plugin's server code.                                                                                                                                                               |
+| `notify({ title, description?, type? })`                                    | Shows a toast.                                                                                                                                                                                              |
+| `React`, `environmentId`, `log`                                             |                                                                                                                                                                                                             |
 
 ### Component ids
 
 Every top-level component function in `apps/web/src` can be overridden. Its id is its file path under `apps/web/src`, without the extension, then `#` and the function name: `components/chat/ChatHeader#ChatHeader`. `api.components.rendered()` lists the ids of what is on screen.
 
-Components defined as `const X = memo(...)` or arrow functions can't be overridden directly; override the component that renders them.
+Components written as `function X()` or `const X = memo(...)` / `forwardRef(...)` can be overridden. Arrow-function components can't; override the component that renders them.
+
+`activate` runs before the app first renders, and the app waits for it at most 1.5 seconds. Register overrides right away, not after awaiting something: once the app has rendered, new overrides are refused.
 
 Overrides depend on T3 Code's internal components, which change between versions. Wrapping the original (render `Original` and add to it) survives updates better than replacing it.

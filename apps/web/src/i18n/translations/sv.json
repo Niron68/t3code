@@ -15850,7 +15850,16 @@
   "e05df18a60c4310e": "Delad policy",
   "1a242d5421628927": "Styr om bakgrundsarbete får köras efter att ett prenumererat intervall har utlösts.",
   "77fdf9a4e5c0285d": "Uppdatera status för fjärrgrenar i bakgrunden.",
-  "f611fca39aa67e8f": [["count", "plural", { "one": "sekund", "other": "sekunder" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "sekund",
+        "other": "sekunder"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "Intervall för leverantörshälsa",
   "bae66b38e31db722": "Uppdatera leverantörernas tillgänglighet, versioner och autentiseringsstatus. Uppdateringar av modellkatalogen följer leverantörens uppdateringskontroller.",
   "4105164e21ea3baf": "Strömövervakning av värd",
@@ -23148,5 +23157,58 @@
   "906ff163a619191c": "Använd en parkopplingskod i stället",
   "fd57ce952a2aa416": "valfritt",
   "22061727f95c9104": "Kontrollskript",
-  "b751a2090c6d9411": "Körs före varje schemalagd körning. Agenten startar bara om skriptet avslutas med 0."
+  "b751a2090c6d9411": "Körs före varje schemalagd körning. Agenten startar bara om skriptet avslutas med 0.",
+  "5b8d53a7d899f036": "Tillägg uppdaterade",
+  "de6263c014f8cfad": "Läs in fönstret igen för att använda de nya versionerna.",
+  "18f1e8702212dd5c": "Den här tilläggssidan är inte tillgänglig. Aktivera tillägget i Inställningar och läs sedan in igen.",
+  "12f3d38a8b4605a8": "Kunde inte spara inställningen",
+  "60b330d6c0b5f65c": "Tillägg",
+  "c1e6e5de235e1e3b": "Uppdatera tillägg",
+  "c44966e510640f5c": "Den här enheten har ingen lokal T3 Code-server.",
+  "d463a2003eccf648": "Kunde inte lista tillägg",
+  "3cb57d1a946c5697": "Läser in tillägg…",
+  "b103f7da35397008": "Inga tillägg installerade",
+  "38347ce8d55a6b5e": "Lägg en mapp med en t3-plugin.json i ~/.t3/plugins på den här datorn och uppdatera sedan.",
+  "8604c09b7f8c387c": ["server: ", ["status"]],
+  "8c38207bede4dd3b": "ingen gränssnittskod",
+  "50877fff3da9b809": ["gränssnitt ", ["hash"]],
+  "9be56584e61e6653": "körs i det här fönstret",
+  "d1630e42ffbc53f1": ["metoder: ", ["methods"]],
+  "74796b20ff736ffd": ["agentverktyg: ", ["tools"]],
+  "172b5c8098962d9a": ["Aktivera ", ["name"], " i det här fönstret"],
+  "ec6ad193bd18074c": "Det fungerade inte",
+  "630ff1dfc65834cc": "Aktiverade någon annanstans",
+  "a82e34f7a05b7a3d": "Tillägg som den här enheten kör men som servern inte listar: från en annan miljö, eller borttagna sedan dess.",
+  "20376cc30b77a24b": [
+    "Tillägg ligger i ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "~/.t3/plugins/<id>/"
+    },
+    " på en server. Deras serverkod körs där så fort de installeras. Deras gränssnittskod körs i det här fönstret, med full åtkomst till T3 Code, först när du aktiverar den här, och bara den version du aktiverade."
+  ],
+  "92246c6ed66fe3d4": "Läs in igen för att tillämpa",
+  "323cf842f9621e03": [
+    "I det här fönstret: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "b50dab506f5c0a57": [
+    "Servern har version ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "; du aktiverade ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    "."
+  ],
+  "6b1da89bf7daab6e": "Uppdatera",
+  "6cbff1e5d6379c5e": "Uppdatera automatiskt"
 }

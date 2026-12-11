@@ -27,6 +27,11 @@ export const pluginsGetWebBundle = createEnvironmentRpcCommand(connectionAtomRun
   tag: WS_METHODS.pluginsGetWebBundle,
 });
 
+export const pluginsUpdateSettings = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "plugins:update-settings",
+  tag: WS_METHODS.pluginsUpdateSettings,
+});
+
 export const pluginsCall = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "plugins:call",
   tag: WS_METHODS.pluginsCall,

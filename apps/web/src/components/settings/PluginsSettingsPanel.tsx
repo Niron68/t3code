@@ -2,7 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import type { PluginSummary } from "@t3tools/contracts";
 import { T, useGT, Var } from "gt-react";
 import { RefreshCwIcon, RotateCcwIcon } from "lucide-react";
-import { useState, useSyncExternalStore } from "react";
+import { Fragment, useState, useSyncExternalStore } from "react";
 
 import { activePluginsStore } from "../../plugins/registry";
 import { pluginsGetWebBundle, pluginsListQuery, requestPluginRpc } from "../../plugins/rpc";
@@ -17,6 +17,7 @@ import { localEnvironmentIdAtom } from "../../state/primaryEnvironment";
 import { useEnvironmentQuery } from "../../state/query";
 import { Button } from "../ui/button";
 import { Switch } from "../ui/switch";
+import { PluginSettingsForm } from "./PluginSettingsForm";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 
 const shortHash = (hash: string | null | undefined) => (hash ? hash.slice(0, 8) : "none");
@@ -43,6 +44,7 @@ async function storeBundle(
     version: plugin.version,
     hash: bundle.hash,
     code: bundle.code,
+    settings: plugin.settings,
     ...choices,
   });
 }
@@ -136,85 +138,96 @@ export function PluginsSettingsPanel() {
               plugin.methods.length > 0
                 ? gt`methods: ${{ methods: plugin.methods.join(", ") }}`
                 : null,
+              plugin.tools.length > 0
+                ? gt`agent tools: ${{ tools: plugin.tools.map((tool) => tool.name).join(", ") }}`
+                : null,
             ].filter(Boolean);
             return (
-              <SettingsRow
-                key={plugin.id}
-                title={plugin.name}
-                description={
-                  <span className="flex flex-col gap-0.5">
-                    {plugin.description ? <span>{plugin.description}</span> : null}
-                    <span className="text-muted-foreground/80">{details.join(" · ")}</span>
-                    {plugin.error ? <span className="text-destructive">{plugin.error}</span> : null}
-                    {state?.status === "error" ? (
-                      <span className="text-destructive">
-                        <T>
-                          In this window: <Var>{state.error}</Var>
-                        </T>
-                      </span>
-                    ) : null}
-                    {outdated ? (
-                      <span className="text-warning-foreground">
-                        <T>
-                          The server has version <Var>{shortHash(plugin.webHash)}</Var>; you enabled{" "}
-                          <Var>{shortHash(entry?.hash)}</Var>.
-                        </T>
-                      </span>
-                    ) : null}
-                  </span>
-                }
-                control={
-                  plugin.webHash === null ? undefined : (
-                    <div className="flex items-center gap-2">
+              <Fragment key={plugin.id}>
+                <SettingsRow
+                  title={plugin.name}
+                  description={
+                    <span className="flex flex-col gap-0.5">
+                      {plugin.description ? <span>{plugin.description}</span> : null}
+                      <span className="text-muted-foreground/80">{details.join(" · ")}</span>
+                      {plugin.error ? (
+                        <span className="text-destructive">{plugin.error}</span>
+                      ) : null}
+                      {state?.status === "error" ? (
+                        <span className="text-destructive">
+                          <T>
+                            In this window: <Var>{state.error}</Var>
+                          </T>
+                        </span>
+                      ) : null}
                       {outdated ? (
-                        <Button
-                          size="xs"
-                          variant="outline"
+                        <span className="text-warning-foreground">
+                          <T>
+                            The server has version <Var>{shortHash(plugin.webHash)}</Var>; you
+                            enabled <Var>{shortHash(entry?.hash)}</Var>.
+                          </T>
+                        </span>
+                      ) : null}
+                    </span>
+                  }
+                  control={
+                    plugin.webHash === null ? undefined : (
+                      <div className="flex items-center gap-2">
+                        {outdated ? (
+                          <Button
+                            size="xs"
+                            variant="outline"
+                            disabled={busy !== null}
+                            onClick={() =>
+                              void run(key, () =>
+                                storeBundle(environmentId, plugin, {
+                                  enabled,
+                                  autoUpdate: entry?.autoUpdate ?? false,
+                                }),
+                              )
+                            }
+                          >
+                            <T>Update</T>
+                          </Button>
+                        ) : null}
+                        {enabled && entry ? (
+                          <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                            <Switch
+                              size="sm"
+                              checked={entry.autoUpdate}
+                              disabled={busy !== null}
+                              onCheckedChange={(autoUpdate) =>
+                                void run(key, () => writeStoredPlugin({ ...entry, autoUpdate }))
+                              }
+                            />
+                            <T>Auto-update</T>
+                          </label>
+                        ) : null}
+                        <Switch
+                          aria-label={gt`Enable ${{ name: plugin.name }} in this window`}
+                          checked={enabled}
                           disabled={busy !== null}
-                          onClick={() =>
+                          onCheckedChange={(next) =>
                             void run(key, () =>
-                              storeBundle(environmentId, plugin, {
-                                enabled,
-                                autoUpdate: entry?.autoUpdate ?? false,
-                              }),
+                              next
+                                ? storeBundle(environmentId, plugin, {
+                                    enabled: true,
+                                    autoUpdate: entry?.autoUpdate ?? false,
+                                  })
+                                : deleteStoredPlugin(key),
                             )
                           }
-                        >
-                          <T>Update</T>
-                        </Button>
-                      ) : null}
-                      {enabled && entry ? (
-                        <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                          <Switch
-                            size="sm"
-                            checked={entry.autoUpdate}
-                            disabled={busy !== null}
-                            onCheckedChange={(autoUpdate) =>
-                              void run(key, () => writeStoredPlugin({ ...entry, autoUpdate }))
-                            }
-                          />
-                          <T>Auto-update</T>
-                        </label>
-                      ) : null}
-                      <Switch
-                        aria-label={gt`Enable ${{ name: plugin.name }} in this window`}
-                        checked={enabled}
-                        disabled={busy !== null}
-                        onCheckedChange={(next) =>
-                          void run(key, () =>
-                            next
-                              ? storeBundle(environmentId, plugin, {
-                                  enabled: true,
-                                  autoUpdate: entry?.autoUpdate ?? false,
-                                })
-                              : deleteStoredPlugin(key),
-                          )
-                        }
-                      />
-                    </div>
-                  )
-                }
-              />
+                        />
+                      </div>
+                    )
+                  }
+                />
+                <PluginSettingsForm
+                  environmentId={environmentId}
+                  plugin={plugin}
+                  onSaved={query.refresh}
+                />
+              </Fragment>
             );
           })
         )}

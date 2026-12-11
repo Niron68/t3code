@@ -147,6 +147,8 @@ import {
   PluginsGetWebBundleResult,
   PluginsListInput,
   PluginsListResult,
+  PluginsUpdateSettingsInput,
+  PluginsUpdateSettingsResult,
 } from "./plugins.ts";
 import {
   AssetAccessError,
@@ -549,6 +551,7 @@ export const WS_METHODS = {
   pluginsList: "plugins.list",
   pluginsGetWebBundle: "plugins.getWebBundle",
   pluginsCall: "plugins.call",
+  pluginsUpdateSettings: "plugins.updateSettings",
   workspaceApproveLayoutCommands: "workspace.approveLayoutCommands",
   filesystemGetMetadata: "filesystem.getMetadata",
   agentSessionsScan: "agentSessions.scan",
@@ -1920,6 +1923,12 @@ const WsPluginsCallRpc = Rpc.make(WS_METHODS.pluginsCall, {
   error: Schema.Union([PluginError, EnvironmentAuthorizationError]),
 });
 
+const WsPluginsUpdateSettingsRpc = Rpc.make(WS_METHODS.pluginsUpdateSettings, {
+  payload: PluginsUpdateSettingsInput,
+  success: PluginsUpdateSettingsResult,
+  error: Schema.Union([PluginError, EnvironmentAuthorizationError]),
+});
+
 const WsWorkspaceApproveLayoutCommandsRpc = Rpc.make(WS_METHODS.workspaceApproveLayoutCommands, {
   payload: WorkspaceApproveLayoutCommandsInput,
   success: WorkspaceLayoutCommandsResult,
@@ -2907,6 +2916,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsPluginsListRpc,
   WsPluginsGetWebBundleRpc,
   WsPluginsCallRpc,
+  WsPluginsUpdateSettingsRpc,
   WsFilesystemGetMetadataRpc,
   WsAgentSessionsScanRpc,
   WsAgentSessionsImportRpc,

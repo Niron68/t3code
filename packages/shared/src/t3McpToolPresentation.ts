@@ -442,6 +442,8 @@ const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
   ),
   t3_theme_read: tool(["Read", "Reading", "Read", "themes"], "theme-read"),
   t3_theme_set: tool(["Set", "Setting", "Set", "the theme"], "theme-set"),
+  t3_plugin_tools_list: tool(["List", "Listing", "Listed", "plugin tools"], "mcp-server-list"),
+  t3_plugin_tool_call: tool(["Call", "Calling", "Called", "a plugin tool"], "mcp-server-update"),
   t3_mcp_servers_read: tool(["List", "Listing", "Listed", "MCP servers"], "mcp-server-list"),
   t3_mcp_server_update: tool(
     ["Set up", "Setting up", "Set up", "an MCP server"],

@@ -16,6 +16,8 @@ export interface StoredPlugin {
   readonly code: string;
   readonly enabled: boolean;
   readonly autoUpdate: boolean;
+  /** The plugin's settings as of the last connection, so `activate` has them before one. */
+  readonly settings?: Readonly<Record<string, string | number | boolean>>;
 }
 
 const DB_NAME = "t3code-plugins";
@@ -69,6 +71,18 @@ export async function writeStoredPlugin(plugin: StoredPlugin): Promise<void> {
 export async function deleteStoredPlugin(key: string): Promise<void> {
   await run("readwrite", (store) => store.delete(key));
   void reloadSnapshot();
+}
+
+/** Records a plugin's current settings so its next activation starts with them. */
+export async function updateStoredSettings(
+  key: string,
+  settings: Readonly<Record<string, string | number | boolean>>,
+): Promise<void> {
+  const entry = (await readStoredPlugins()).find((candidate) => candidate.key === key);
+  if (entry === undefined || JSON.stringify(entry.settings ?? {}) === JSON.stringify(settings)) {
+    return;
+  }
+  await writeStoredPlugin({ ...entry, settings });
 }
 
 // A subscribable copy for the settings page, loaded when someone first subscribes.

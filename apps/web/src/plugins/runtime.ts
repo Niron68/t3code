@@ -8,7 +8,14 @@ import {
   registerComponentOverride,
   renderedComponentIds,
 } from "./overrides";
-import { addPluginCommand, setActivePlugin } from "./registry";
+import type { PluginSlotName } from "./PluginSlot";
+import {
+  addPluginCommand,
+  addPluginPage,
+  addPluginSlot,
+  pendingPluginNavigationStore,
+  setActivePlugin,
+} from "./registry";
 import { readStoredPlugins, type StoredPlugin } from "./storage";
 
 const PLUGIN_WEB_API_VERSION = 1;
@@ -36,8 +43,36 @@ export interface PluginWebApi {
       readonly title: string;
       readonly description?: string;
       readonly keywords?: ReadonlyArray<string>;
+      /** `mod+shift+k`: `mod` is ⌘ on macOS and Ctrl elsewhere. */
+      readonly shortcut?: string;
       readonly run: () => unknown;
     }) => () => void;
+  };
+  readonly slots: {
+    /**
+     * Renders `component` in a named place in the app: `app.overlay`, `sidebar.footer`, or
+     * `chat.header` (props: `environmentId`, `threadId`, `title`). Returns a function that removes it.
+     */
+    readonly add: (slot: PluginSlotName, component: (props: any) => unknown) => () => void;
+  };
+  readonly pages: {
+    /** A full page at `/plugins/<plugin id>/<id>`, also listed in the command palette. */
+    readonly register: (page: {
+      readonly id: string;
+      readonly title: string;
+      readonly component: () => unknown;
+    }) => () => void;
+    readonly open: (id: string) => void;
+  };
+  /** The values of the manifest's `settings` form, kept by the server. */
+  readonly settings: {
+    /** The values as of this device's last connection to the server, for use during `activate`. */
+    readonly current: Readonly<Record<string, string | number | boolean>>;
+    readonly get: () => Promise<Readonly<Record<string, string | number | boolean>>>;
+    /** Changes some values; `null` resets one to its default. */
+    readonly set: (
+      values: Readonly<Record<string, string | number | boolean | null>>,
+    ) => Promise<Readonly<Record<string, string | number | boolean>>>;
   };
   readonly styles: {
     /** Adds a stylesheet to the app. Returns a function that removes it. */
@@ -72,7 +107,8 @@ declare global {
   }
 }
 
-const ACTIVATE_DEADLINE_MS = 5_000;
+// The first render waits this long for a plugin's `activate`; slower work carries on after it.
+const ACTIVATE_DEADLINE_MS = 1_500;
 
 let defining: { definition: PluginWebDefinition | undefined } | undefined;
 
@@ -111,8 +147,38 @@ function makeApi(plugin: StoredPlugin): PluginWebApi {
           title: command.title,
           description: command.description,
           keywords: command.keywords,
+          shortcut: command.shortcut,
           run: command.run,
         }),
+    },
+    slots: {
+      add: (slot, component) => addPluginSlot({ pluginId: plugin.pluginId, slot, component }),
+    },
+    pages: {
+      register: (page) =>
+        addPluginPage({
+          pluginId: plugin.pluginId,
+          id: page.id,
+          title: page.title,
+          component: page.component,
+        }),
+      open: (id) => pendingPluginNavigationStore.set({ pluginId: plugin.pluginId, pageId: id }),
+    },
+    settings: {
+      current: plugin.settings ?? {},
+      get: async () => {
+        const { pluginsList, requestPluginRpc } = await import("./rpc");
+        const { plugins } = await requestPluginRpc(pluginsList, plugin.environmentId, {});
+        return plugins.find((entry) => entry.id === plugin.pluginId)?.settings ?? {};
+      },
+      set: async (values) => {
+        const { pluginsUpdateSettings, requestPluginRpc } = await import("./rpc");
+        const result = await requestPluginRpc(pluginsUpdateSettings, plugin.environmentId, {
+          id: plugin.pluginId,
+          values,
+        });
+        return result.plugin.settings;
+      },
     },
     styles: {
       add: (css) => {
@@ -188,16 +254,23 @@ async function activate(plugin: StoredPlugin): Promise<void> {
   }
   try {
     let timer: ReturnType<typeof setTimeout> | undefined;
-    await Promise.race([
-      Promise.resolve(definition.activate(makeApi(plugin))),
-      new Promise((_, reject) => {
-        timer = setTimeout(
-          () => reject(new Error(`activate() took longer than ${ACTIVATE_DEADLINE_MS / 1000}s.`)),
-          ACTIVATE_DEADLINE_MS,
-        );
+    const activation = Promise.resolve(definition.activate(makeApi(plugin)));
+    const finished = await Promise.race([
+      activation.then(() => true),
+      new Promise<false>((resolve) => {
+        timer = setTimeout(() => resolve(false), ACTIVATE_DEADLINE_MS);
       }),
     ]).finally(() => clearTimeout(timer));
     report("active");
+    if (!finished) {
+      console.warn(
+        `[plugin:${plugin.pluginId}] activate() is still running; the app rendered without waiting. Component overrides it registers from now on are refused.`,
+      );
+      activation.catch((error: unknown) => {
+        console.error(`[plugin:${plugin.pluginId}] activate failed.`, error);
+        report("error", error instanceof Error ? error.message : String(error));
+      });
+    }
   } catch (error) {
     console.error(`[plugin:${plugin.pluginId}] activate failed.`, error);
     report("error", error instanceof Error ? error.message : String(error));

@@ -1,9 +1,28 @@
 {
   "id": "hello-plugin",
   "name": "Hello Plugin",
-  "version": "0.1.0",
-  "description": "Example plugin: a palette command, a server method, a milestone hook, a component override and some CSS.",
+  "version": "0.2.0",
+  "description": "Example plugin using every plugin feature.",
   "apiVersion": 1,
   "server": "server.mjs",
-  "web": "web.js"
+  "web": "web.js",
+  "settings": {
+    "greeting": {
+      "type": "string",
+      "title": "Greeting",
+      "description": "What the plugin says when you ping the server.",
+      "default": "Hello from the server"
+    },
+    "showBadge": {
+      "type": "boolean",
+      "title": "Show the corner badge",
+      "default": true
+    },
+    "badgeColor": {
+      "type": "string",
+      "title": "Badge color",
+      "enum": ["accent", "green", "orange"],
+      "default": "accent"
+    }
+  }
 }

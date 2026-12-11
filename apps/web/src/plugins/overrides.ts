@@ -34,6 +34,31 @@ export function __t3c(id: string, original: AnyFunction, self: unknown, args: Ar
   return impl.apply(self, args);
 }
 
+/** Wraps the function inside a `memo`/`forwardRef` result in place, keeping the object React sees. */
+function wrapInside(id: string, value: unknown): void {
+  if (value === null || typeof value !== "object") return;
+  const target = value as { type?: unknown; render?: unknown };
+  for (const key of ["type", "render"] as const) {
+    const inner = target[key];
+    if (typeof inner === "function") {
+      const original = inner as AnyFunction;
+      const wrapper = function (this: unknown, ...args: Array<unknown>) {
+        return __t3c(id, original, this, args);
+      };
+      Object.defineProperty(wrapper, "name", { value: original.name });
+      target[key] = wrapper;
+      return;
+    }
+    if (inner !== null && typeof inner === "object") return wrapInside(id, inner);
+  }
+}
+
+/** @public Called by the code the `t3:plugin-overrides` Vite transform generates. */
+export function __t3m<T>(id: string, component: T): T {
+  wrapInside(id, component);
+  return component;
+}
+
 export function registerComponentOverride(id: string, factory: ComponentOverride): void {
   if (locked) {
     // Swapping a component mid-session would change the hooks it runs.

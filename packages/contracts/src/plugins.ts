@@ -24,6 +24,27 @@ export type PluginMethodName = typeof PluginMethodName.Type;
 /** Relative path inside the plugin folder; the loader also rejects anything escaping it. */
 const PluginRelativePath = TrimmedNonEmptyString.check(Schema.isMaxLength(256));
 
+/** Setting keys: `greeting`, `maxItems`. */
+export const PluginSettingKey = Schema.String.check(
+  Schema.isPattern(/^[A-Za-z][A-Za-z0-9_]{0,63}$/),
+);
+
+/** One field of a plugin's settings form. Values are plain JSON of the field's type. */
+export const PluginSettingField = Schema.Struct({
+  type: Schema.Literals(["string", "number", "boolean"]),
+  title: TrimmedNonEmptyString.check(Schema.isMaxLength(80)),
+  description: Schema.optional(Schema.String.check(Schema.isMaxLength(500))),
+  default: Schema.optional(Schema.Union([Schema.String, Schema.Number, Schema.Boolean])),
+  /** For `string`: the only values allowed, shown as a picker. */
+  enum: Schema.optional(Schema.Array(Schema.String)),
+  /** For `string`: a multi-line text box. */
+  multiline: Schema.optional(Schema.Boolean),
+});
+export type PluginSettingField = typeof PluginSettingField.Type;
+
+export const PluginSettingValue = Schema.Union([Schema.String, Schema.Number, Schema.Boolean]);
+export type PluginSettingValue = typeof PluginSettingValue.Type;
+
 export const PluginManifest = Schema.Struct({
   id: PluginId,
   name: TrimmedNonEmptyString.check(Schema.isMaxLength(64)),
@@ -34,6 +55,8 @@ export const PluginManifest = Schema.Struct({
   server: Schema.optional(PluginRelativePath),
   /** Single-file classic script that calls `T3.definePlugin(...)` in the client. */
   web: Schema.optional(PluginRelativePath),
+  /** A settings form, kept by the server and read by both halves of the plugin. */
+  settings: Schema.optional(Schema.Record(PluginSettingKey, PluginSettingField)),
 });
 export type PluginManifest = typeof PluginManifest.Type;
 
@@ -52,6 +75,11 @@ export const PluginSummary = Schema.Struct({
   error: Schema.optional(Schema.String),
   /** Methods the server module registered with `ctx.rpc.handle`. */
   methods: Schema.Array(Schema.String),
+  /** Agent tools the server module registered with `ctx.tools.add`. */
+  tools: Schema.Array(Schema.Struct({ name: Schema.String, description: Schema.String })),
+  settingsSchema: Schema.Record(Schema.String, PluginSettingField),
+  /** Current values, defaults filled in. */
+  settings: Schema.Record(Schema.String, PluginSettingValue),
 });
 export type PluginSummary = typeof PluginSummary.Type;
 
@@ -81,6 +109,15 @@ export const PluginsCallResult = Schema.Struct({
   output: Schema.optional(Schema.Unknown),
 });
 export type PluginsCallResult = typeof PluginsCallResult.Type;
+
+export const PluginsUpdateSettingsInput = Schema.Struct({
+  id: PluginId,
+  /** Keys to change; `null` resets a key to its default. */
+  values: Schema.Record(PluginSettingKey, Schema.NullOr(PluginSettingValue)),
+});
+export type PluginsUpdateSettingsInput = typeof PluginsUpdateSettingsInput.Type;
+export const PluginsUpdateSettingsResult = Schema.Struct({ plugin: PluginSummary });
+export type PluginsUpdateSettingsResult = typeof PluginsUpdateSettingsResult.Type;
 
 export class PluginError extends Schema.TaggedError<PluginError>()("PluginError", {
   pluginId: Schema.String,

@@ -15925,7 +15925,16 @@
   "e05df18a60c4310e": "Política compartida",
   "1a242d5421628927": "Controla si el trabajo en segundo plano puede ejecutarse cuando vence un intervalo suscrito.",
   "77fdf9a4e5c0285d": "Actualiza en segundo plano el estado de las ramas remotas.",
-  "f611fca39aa67e8f": [["count", "plural", { "one": "segundo", "other": "segundos" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "segundo",
+        "other": "segundos"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "Intervalo de estado de los proveedores",
   "bae66b38e31db722": "Actualiza la disponibilidad, las versiones y el estado de autenticación de los proveedores. Las actualizaciones del catálogo de modelos siguen a las comprobaciones de actualización de proveedores.",
   "4105164e21ea3baf": "Monitor de energía del host",
@@ -23307,5 +23316,58 @@
   "906ff163a619191c": "Usar un código de emparejamiento en su lugar",
   "fd57ce952a2aa416": "opcional",
   "22061727f95c9104": "Script de control",
-  "b751a2090c6d9411": "Se ejecuta antes de cada ejecución programada. El agente solo empieza si termina con 0."
+  "b751a2090c6d9411": "Se ejecuta antes de cada ejecución programada. El agente solo empieza si termina con 0.",
+  "5b8d53a7d899f036": "Plugins actualizados",
+  "de6263c014f8cfad": "Recarga la ventana para usar las nuevas versiones.",
+  "18f1e8702212dd5c": "Esta página de plugin no está disponible. Activa su plugin en Ajustes y luego recarga.",
+  "12f3d38a8b4605a8": "No se pudo guardar ese ajuste",
+  "60b330d6c0b5f65c": "Plugins",
+  "c1e6e5de235e1e3b": "Actualizar plugins",
+  "c44966e510640f5c": "Este dispositivo no tiene un servidor local de T3 Code.",
+  "d463a2003eccf648": "No se pudieron listar los plugins",
+  "3cb57d1a946c5697": "Cargando plugins…",
+  "b103f7da35397008": "No hay plugins instalados",
+  "38347ce8d55a6b5e": "Añade una carpeta con un t3-plugin.json a ~/.t3/plugins en esta máquina y luego actualiza.",
+  "8604c09b7f8c387c": ["servidor: ", ["status"]],
+  "8c38207bede4dd3b": "sin código de interfaz",
+  "50877fff3da9b809": ["interfaz ", ["hash"]],
+  "9be56584e61e6653": "en ejecución en esta ventana",
+  "d1630e42ffbc53f1": ["métodos: ", ["methods"]],
+  "74796b20ff736ffd": ["herramientas de agente: ", ["tools"]],
+  "172b5c8098962d9a": ["Activar ", ["name"], " en esta ventana"],
+  "ec6ad193bd18074c": "Eso no funcionó",
+  "630ff1dfc65834cc": "Activados en otro lugar",
+  "a82e34f7a05b7a3d": "Plugins que este dispositivo ejecuta pero que este servidor no lista: de otro entorno o eliminados desde entonces.",
+  "20376cc30b77a24b": [
+    "Los plugins viven en ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "~/.t3/plugins/<id>/"
+    },
+    " en un servidor. Su código de servidor se ejecuta allí en cuanto se instalan. Su código de interfaz se ejecuta en esta ventana, con acceso completo a T3 Code, solo cuando lo activas aquí y solo la versión que activaste."
+  ],
+  "92246c6ed66fe3d4": "Recargar para aplicar",
+  "323cf842f9621e03": [
+    "En esta ventana: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "b50dab506f5c0a57": [
+    "El servidor tiene la versión ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "; activaste la ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    "."
+  ],
+  "6b1da89bf7daab6e": "Actualizar",
+  "6cbff1e5d6379c5e": "Actualización automática"
 }

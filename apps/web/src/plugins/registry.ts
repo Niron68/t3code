@@ -10,6 +10,8 @@ export interface PluginCommand {
   readonly title: string;
   readonly description?: string | undefined;
   readonly keywords?: ReadonlyArray<string> | undefined;
+  /** `mod+shift+k`: `mod` is ⌘ on macOS and Ctrl elsewhere. */
+  readonly shortcut?: string | undefined;
   readonly run: () => unknown;
 }
 
@@ -58,4 +60,48 @@ export function setActivePlugin(plugin: ActivePlugin): void {
     ...activePluginsStore.get().filter((existing) => existing.key !== plugin.key),
     plugin,
   ]);
+}
+
+type AnyComponent = (props: any) => unknown;
+
+export interface PluginSlotEntry {
+  /** Unique for the session, as a React key. */
+  readonly key: number;
+  readonly pluginId: string;
+  readonly slot: string;
+  readonly component: AnyComponent;
+}
+
+export interface PluginPage {
+  readonly pluginId: string;
+  readonly id: string;
+  readonly title: string;
+  readonly component: AnyComponent;
+}
+
+export const pluginSlotsStore = createStore<ReadonlyArray<PluginSlotEntry>>([]);
+export const pluginPagesStore = createStore<ReadonlyArray<PluginPage>>([]);
+/** A page a plugin asked to open; the app's navigation host consumes it. */
+export const pendingPluginNavigationStore = createStore<{
+  readonly pluginId: string;
+  readonly pageId: string;
+} | null>(null);
+
+let nextSlotKey = 0;
+
+export function addPluginSlot(input: Omit<PluginSlotEntry, "key">): () => void {
+  const entry: PluginSlotEntry = { ...input, key: nextSlotKey++ };
+  pluginSlotsStore.set([...pluginSlotsStore.get(), entry]);
+  return () =>
+    pluginSlotsStore.set(pluginSlotsStore.get().filter((existing) => existing !== entry));
+}
+
+export function addPluginPage(page: PluginPage): () => void {
+  pluginPagesStore.set([
+    ...pluginPagesStore
+      .get()
+      .filter((existing) => !(existing.pluginId === page.pluginId && existing.id === page.id)),
+    page,
+  ]);
+  return () => pluginPagesStore.set(pluginPagesStore.get().filter((existing) => existing !== page));
 }

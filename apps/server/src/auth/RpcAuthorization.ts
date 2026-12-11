@@ -210,6 +210,7 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.pluginsGetWebBundle]: AuthOrchestrationReadScope,
   // Plugin server code is trusted like a workflow and may act on anything the server can.
   [WS_METHODS.pluginsCall]: AuthOrchestrationOperateScope,
+  [WS_METHODS.pluginsUpdateSettings]: AuthSettingsWriteScope,
   [WS_METHODS.workspaceScanFolders]: AuthFilesystemReadScope,
   [WS_METHODS.workspaceTaskFolder]: AuthFilesystemReadScope,
   [WS_METHODS.filesystemGetMetadata]: AuthFilesystemReadScope,

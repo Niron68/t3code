@@ -17278,7 +17278,12 @@
     [
       "count",
       "plural",
-      { "few": "sekundy", "many": "sekund", "one": "sekunda", "other": "sekundy" }
+      {
+        "few": "sekundy",
+        "many": "sekund",
+        "one": "sekunda",
+        "other": "sekundy"
+      }
     ]
   ],
   "ec045fc4902f8611": "Interwał sprawdzania stanu dostawcy",
@@ -24947,5 +24952,58 @@
   "906ff163a619191c": "Użyj zamiast tego kodu parowania",
   "fd57ce952a2aa416": "opcjonalnie",
   "22061727f95c9104": "Skrypt warunku",
-  "b751a2090c6d9411": "Uruchamia się przed każdym zaplanowanym uruchomieniem. Agent startuje tylko, gdy skrypt zakończy się kodem 0."
+  "b751a2090c6d9411": "Uruchamia się przed każdym zaplanowanym uruchomieniem. Agent startuje tylko, gdy skrypt zakończy się kodem 0.",
+  "5b8d53a7d899f036": "Zaktualizowano wtyczki",
+  "de6263c014f8cfad": "Odśwież okno, aby użyć nowych wersji.",
+  "18f1e8702212dd5c": "Ta strona wtyczki jest niedostępna. Włącz jej wtyczkę w Ustawieniach, a potem odśwież.",
+  "12f3d38a8b4605a8": "Nie udało się zapisać tego ustawienia",
+  "60b330d6c0b5f65c": "Wtyczki",
+  "c1e6e5de235e1e3b": "Odśwież wtyczki",
+  "c44966e510640f5c": "To urządzenie nie ma lokalnego serwera T3 Code.",
+  "d463a2003eccf648": "Nie udało się wyświetlić wtyczek",
+  "3cb57d1a946c5697": "Ładowanie wtyczek…",
+  "b103f7da35397008": "Brak zainstalowanych wtyczek",
+  "38347ce8d55a6b5e": "Dodaj folder z plikiem t3-plugin.json do ~/.t3/plugins na tym komputerze, a potem odśwież.",
+  "8604c09b7f8c387c": ["serwer: ", ["status"]],
+  "8c38207bede4dd3b": "brak kodu interfejsu",
+  "50877fff3da9b809": ["interfejs ", ["hash"]],
+  "9be56584e61e6653": "działa w tym oknie",
+  "d1630e42ffbc53f1": ["metody: ", ["methods"]],
+  "74796b20ff736ffd": ["narzędzia agenta: ", ["tools"]],
+  "172b5c8098962d9a": ["Włącz ", ["name"], " w tym oknie"],
+  "ec6ad193bd18074c": "To się nie udało",
+  "630ff1dfc65834cc": "Włączone gdzie indziej",
+  "a82e34f7a05b7a3d": "Wtyczki uruchamiane na tym urządzeniu, których ten serwer nie wymienia: z innego środowiska albo usunięte.",
+  "20376cc30b77a24b": [
+    "Wtyczki znajdują się w ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "~/.t3/plugins/<id>/"
+    },
+    " na serwerze. Ich kod serwerowy działa tam od razu po instalacji. Ich kod interfejsu działa w tym oknie z pełnym dostępem do T3 Code dopiero po włączeniu go tutaj i tylko w włączonej wersji."
+  ],
+  "92246c6ed66fe3d4": "Odśwież, aby zastosować",
+  "323cf842f9621e03": [
+    "W tym oknie: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "b50dab506f5c0a57": [
+    "Serwer ma wersję ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "; włączono ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    "."
+  ],
+  "6b1da89bf7daab6e": "Aktualizuj",
+  "6cbff1e5d6379c5e": "Automatyczna aktualizacja"
 }

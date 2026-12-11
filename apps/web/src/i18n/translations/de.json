@@ -15994,7 +15994,16 @@
   "e05df18a60c4310e": "Gemeinsame Richtlinie",
   "1a242d5421628927": "Steuert, ob Hintergrundarbeit laufen darf, nachdem ein abonniertes Intervall ausgelöst wurde.",
   "77fdf9a4e5c0285d": "Status der Remote-Branches im Hintergrund aktualisieren.",
-  "f611fca39aa67e8f": [["count", "plural", { "one": "Sekunde", "other": "Sekunden" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Sekunde",
+        "other": "Sekunden"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "Intervall für Anbieterzustand",
   "bae66b38e31db722": "Verfügbarkeit, Versionen und Anmeldestatus der Anbieter aktualisieren. Aktualisierungen des Modellkatalogs folgen den Update-Prüfungen der Anbieter.",
   "4105164e21ea3baf": "Energiemonitor des Hosts",
@@ -23377,5 +23386,58 @@
   "906ff163a619191c": "Stattdessen einen Kopplungscode verwenden",
   "fd57ce952a2aa416": "optional",
   "22061727f95c9104": "Gate-Skript",
-  "b751a2090c6d9411": "Läuft vor jedem geplanten Lauf. Der Agent startet nur, wenn es mit 0 endet."
+  "b751a2090c6d9411": "Läuft vor jedem geplanten Lauf. Der Agent startet nur, wenn es mit 0 endet.",
+  "5b8d53a7d899f036": "Plugins aktualisiert",
+  "de6263c014f8cfad": "Lade das Fenster neu, um die neuen Versionen zu verwenden.",
+  "18f1e8702212dd5c": "Diese Plugin-Seite ist nicht verfügbar. Aktiviere ihr Plugin in den Einstellungen und lade dann neu.",
+  "12f3d38a8b4605a8": "Diese Einstellung konnte nicht gespeichert werden",
+  "60b330d6c0b5f65c": "Plugins",
+  "c1e6e5de235e1e3b": "Plugins aktualisieren",
+  "c44966e510640f5c": "Dieses Gerät hat keinen lokalen T3-Code-Server.",
+  "d463a2003eccf648": "Plugins konnten nicht aufgelistet werden",
+  "3cb57d1a946c5697": "Plugins werden geladen…",
+  "b103f7da35397008": "Keine Plugins installiert",
+  "38347ce8d55a6b5e": "Lege auf diesem Rechner einen Ordner mit einer t3-plugin.json in ~/.t3/plugins ab und aktualisiere dann.",
+  "8604c09b7f8c387c": ["Server: ", ["status"]],
+  "8c38207bede4dd3b": "kein Oberflächencode",
+  "50877fff3da9b809": ["Oberfläche ", ["hash"]],
+  "9be56584e61e6653": "läuft in diesem Fenster",
+  "d1630e42ffbc53f1": ["Methoden: ", ["methods"]],
+  "74796b20ff736ffd": ["Agent-Werkzeuge: ", ["tools"]],
+  "172b5c8098962d9a": [["name"], " in diesem Fenster aktivieren"],
+  "ec6ad193bd18074c": "Das hat nicht funktioniert",
+  "630ff1dfc65834cc": "Anderswo aktiviert",
+  "a82e34f7a05b7a3d": "Plugins, die dieses Gerät ausführt, die dieser Server aber nicht auflistet: aus einer anderen Umgebung oder inzwischen entfernt.",
+  "20376cc30b77a24b": [
+    "Plugins liegen in ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "~/.t3/plugins/<id>/"
+    },
+    " auf einem Server. Ihr Servercode läuft dort, sobald sie installiert sind. Ihr Oberflächencode läuft in diesem Fenster mit vollem Zugriff auf T3 Code, aber erst, wenn du ihn hier aktivierst, und nur in der aktivierten Version."
+  ],
+  "92246c6ed66fe3d4": "Neu laden zum Anwenden",
+  "323cf842f9621e03": [
+    "In diesem Fenster: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "b50dab506f5c0a57": [
+    "Der Server hat Version ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "; du hast ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " aktiviert."
+  ],
+  "6b1da89bf7daab6e": "Aktualisieren",
+  "6cbff1e5d6379c5e": "Automatisch aktualisieren"
 }

@@ -16,8 +16,12 @@ import {
   type PluginsCallInput,
   type PluginsCallResult,
   type PluginsGetWebBundleResult,
+  type PluginSettingField,
+  type PluginSettingValue,
   type PluginsListResult,
   type PluginSummary,
+  type PluginsUpdateSettingsInput,
+  type PluginsUpdateSettingsResult,
 } from "@t3tools/contracts";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
@@ -44,6 +48,26 @@ const MAX_SCANNED_FILES = 5_000;
 
 type Handler = (input: unknown) => unknown;
 type MilestoneListener = (event: MilestoneEvent) => unknown;
+type SettingsValues = Record<string, PluginSettingValue>;
+
+/** An agent tool a plugin adds; agents reach it through `t3_plugin_tool_call`. */
+export interface PluginToolDefinition {
+  /** Lowercase letters, digits and underscores. */
+  readonly name: string;
+  readonly description: string;
+  /** JSON Schema of the input, shown to agents. */
+  readonly inputSchema?: unknown;
+  readonly handler: Handler;
+}
+
+export interface PluginToolSummary {
+  readonly plugin: string;
+  readonly name: string;
+  readonly description: string;
+  readonly inputSchema?: unknown;
+}
+
+const TOOL_NAME = /^[a-z][a-z0-9_]{0,47}$/;
 
 /** What a plugin's server module receives in `setup(ctx)`. */
 export interface PluginServerContext {
@@ -63,6 +87,13 @@ export interface PluginServerContext {
   readonly on: (type: MilestoneEvent["type"] | "*", listener: MilestoneListener) => void;
   /** Runs when the plugin is unloaded: on edit, removal or server shutdown. */
   readonly onDispose: (dispose: () => unknown) => void;
+  /** The values of the manifest's `settings` form, defaults filled in. */
+  readonly settings: {
+    readonly get: () => SettingsValues;
+    readonly onChange: (listener: (values: SettingsValues) => unknown) => void;
+  };
+  /** Tools agents can call. Call during setup. */
+  readonly tools: { readonly add: (tool: PluginToolDefinition) => void };
 }
 
 interface PluginServerModule {
@@ -70,9 +101,13 @@ interface PluginServerModule {
 }
 
 interface LoadedPlugin {
-  readonly summary: PluginSummary;
+  readonly summary: Omit<PluginSummary, "settings">;
   readonly web: { readonly hash: string; readonly code: string } | null;
   readonly handlers: ReadonlyMap<string, Handler>;
+  readonly tools: ReadonlyMap<string, PluginToolDefinition>;
+  /** Values the person set, without defaults. */
+  stored: SettingsValues;
+  readonly settingsListeners: Array<(values: SettingsValues) => unknown>;
   readonly dispose: Effect.Effect<void>;
 }
 
@@ -82,6 +117,15 @@ export class PluginHost extends Context.Service<
     readonly list: Effect.Effect<PluginsListResult>;
     readonly getWebBundle: (id: string) => Effect.Effect<PluginsGetWebBundleResult, PluginError>;
     readonly call: (input: PluginsCallInput) => Effect.Effect<PluginsCallResult, PluginError>;
+    readonly updateSettings: (
+      input: PluginsUpdateSettingsInput,
+    ) => Effect.Effect<PluginsUpdateSettingsResult, PluginError>;
+    readonly listTools: Effect.Effect<ReadonlyArray<PluginToolSummary>>;
+    readonly callTool: (input: {
+      readonly plugin: string;
+      readonly name: string;
+      readonly input: unknown;
+    }) => Effect.Effect<unknown, PluginError>;
   }
 >()("t3/plugins/PluginHost") {}
 
@@ -96,6 +140,49 @@ const within = <A>(work: Promise<A>, ms: number, what: string): Promise<A> => {
   });
   return Promise.race([work, late]).finally(() => clearTimeout(timer));
 };
+
+const fitsField = (field: PluginSettingField, value: unknown): value is PluginSettingValue =>
+  typeof value === field.type &&
+  (field.enum === undefined || field.enum.includes(value as string)) &&
+  (typeof value !== "number" || Number.isFinite(value));
+
+/** Defaults, overlaid with the stored values that still fit the form. */
+const resolveSettings = (
+  schema: Readonly<Record<string, PluginSettingField>>,
+  stored: SettingsValues,
+): SettingsValues => {
+  const values: SettingsValues = {};
+  for (const [key, field] of Object.entries(schema)) {
+    const value = stored[key];
+    if (fitsField(field, value)) values[key] = value;
+    else if (field.default !== undefined) values[key] = field.default;
+  }
+  return values;
+};
+
+const readSettingsFile = async (path: string): Promise<SettingsValues> => {
+  try {
+    const parsed: unknown = JSON.parse(await NodeFSP.readFile(path, "utf8"));
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? (parsed as SettingsValues)
+      : {};
+  } catch {
+    return {};
+  }
+};
+
+const writeSettingsFile = async (path: string, values: SettingsValues): Promise<void> => {
+  await NodeFSP.mkdir(NodePath.dirname(path), { recursive: true });
+  const temporary = `${path}.${process.pid}.tmp`;
+  await NodeFSP.writeFile(temporary, `${JSON.stringify(values, null, 2)}\n`);
+  await NodeFSP.rename(temporary, path);
+};
+
+const callWithDeadline = (pluginId: string, what: string, run: () => unknown) =>
+  Effect.tryPromise({
+    try: () => within(Promise.resolve().then(run), CALL_DEADLINE_MS, `${pluginId}.${what}`),
+    catch: (cause) => new PluginError({ pluginId, message: errorText(cause) }),
+  });
 
 /** Resolves a manifest path, refusing one that leaves the plugin folder. */
 const inside = (dir: string, relative: string): string | undefined => {
@@ -137,6 +224,9 @@ const make = Effect.gen(function* () {
     NodePath.join(config.baseDir, "plugins"),
   );
   const dataRoot = NodePath.join(config.stateDir, "plugin-data");
+  // Apart from the data folder, so a plugin's own files never hold the person's choices.
+  const settingsRoot = NodePath.join(config.stateDir, "plugin-settings");
+  const settingsPath = (id: string) => NodePath.join(settingsRoot, `${id}.json`);
   const reloading = Semaphore.makeUnsafe(1);
 
   let loaded: ReadonlyArray<LoadedPlugin> = [];
@@ -148,9 +238,20 @@ const make = Effect.gen(function* () {
     const dir = NodePath.join(root, folder);
     const fallback = { id: folder, name: folder, version: "?" };
     const failed = (error: string): LoadedPlugin => ({
-      summary: { ...fallback, webHash: null, serverStatus: "error", error, methods: [] },
+      summary: {
+        ...fallback,
+        webHash: null,
+        serverStatus: "error",
+        error,
+        methods: [],
+        tools: [],
+        settingsSchema: {},
+      },
       web: null,
       handlers: new Map(),
+      tools: new Map(),
+      stored: {},
+      settingsListeners: [],
       dispose: Effect.void,
     });
 
@@ -194,6 +295,12 @@ const make = Effect.gen(function* () {
       }
     }
 
+    const settingsSchema = manifest.settings ?? {};
+    const stored = yield* Effect.promise(() => readSettingsFile(settingsPath(manifest.id)));
+    const settingsListeners: Array<(values: SettingsValues) => unknown> = [];
+    // The plugin's record, filled in below; `ctx.settings.get` reads its current values.
+    const holder: { plugin?: LoadedPlugin } = {};
+    const tools = new Map<string, PluginToolDefinition>();
     const handlers = new Map<string, Handler>();
     const listeners: Array<{ type: string; listener: MilestoneListener }> = [];
     const disposers: Array<() => unknown> = [];
@@ -234,6 +341,24 @@ const make = Effect.gen(function* () {
           onDispose: (dispose) => {
             disposers.push(dispose);
           },
+          settings: {
+            get: () => resolveSettings(settingsSchema, holder.plugin?.stored ?? stored),
+            onChange: (listener) => {
+              settingsListeners.push(listener);
+            },
+          },
+          tools: {
+            add: (tool) => {
+              whileSettingUp("ctx.tools.add");
+              if (!TOOL_NAME.test(tool.name)) {
+                throw new Error(`Tool name "${tool.name}" must match ${TOOL_NAME}.`);
+              }
+              if (typeof tool.handler !== "function") {
+                throw new Error(`Tool "${tool.name}" needs a handler function.`);
+              }
+              tools.set(tool.name, tool);
+            },
+          },
         };
         const url = `${NodeURL.pathToFileURL(serverPath).href}?v=${++generation}`;
         const setup = yield* Effect.promise(() =>
@@ -268,7 +393,9 @@ const make = Effect.gen(function* () {
         } else {
           serverStatus = "error";
           handlers.clear();
+          tools.clear();
           listeners.length = 0;
+          settingsListeners.length = 0;
           problems.push(setup);
         }
       }
@@ -295,16 +422,21 @@ const make = Effect.gen(function* () {
       );
     }
 
-    return {
+    const plugin: LoadedPlugin = {
       summary: {
         ...base,
         webHash: web?.hash ?? null,
         serverStatus,
         ...(problems.length === 0 ? {} : { error: problems.join(" ") }),
         methods: [...handlers.keys()],
+        tools: [...tools.values()].map(({ name, description }) => ({ name, description })),
+        settingsSchema,
       },
       web,
       handlers,
+      tools,
+      stored,
+      settingsListeners,
       dispose: Effect.gen(function* () {
         yield* Scope.close(scope, Exit.void);
         for (const dispose of disposers.toReversed()) {
@@ -317,7 +449,14 @@ const make = Effect.gen(function* () {
           });
         }
       }),
-    } satisfies LoadedPlugin;
+    };
+    holder.plugin = plugin;
+    return plugin;
+  });
+
+  const summaryOf = (plugin: LoadedPlugin): PluginSummary => ({
+    ...plugin.summary,
+    settings: resolveSettings(plugin.summary.settingsSchema, plugin.stored),
   });
 
   /** Reloads every plugin when anything under the folder changed since the last load. */
@@ -363,7 +502,7 @@ const make = Effect.gen(function* () {
   yield* refresh;
 
   return {
-    list: refresh.pipe(Effect.map(() => ({ plugins: loaded.map((plugin) => plugin.summary) }))),
+    list: refresh.pipe(Effect.map(() => ({ plugins: loaded.map(summaryOf) }))),
     getWebBundle: (id) =>
       find(id).pipe(
         Effect.flatMap((plugin) =>
@@ -384,15 +523,81 @@ const make = Effect.gen(function* () {
               }),
             );
           }
+          return callWithDeadline(input.id, input.method, () => handler(input.input)).pipe(
+            Effect.map((output) => (output === undefined ? {} : { output })),
+          );
+        }),
+      ),
+    updateSettings: (input) =>
+      find(input.id).pipe(
+        Effect.flatMap((plugin) => {
+          const schema = plugin.summary.settingsSchema;
+          const next: SettingsValues = { ...plugin.stored };
+          for (const [key, value] of Object.entries(input.values)) {
+            const field = schema[key];
+            if (field === undefined) {
+              return Effect.fail(
+                new PluginError({ pluginId: input.id, message: `It has no setting "${key}".` }),
+              );
+            }
+            if (value === null) {
+              delete next[key];
+            } else if (fitsField(field, value)) {
+              next[key] = value;
+            } else {
+              return Effect.fail(
+                new PluginError({
+                  pluginId: input.id,
+                  message: `"${key}" must be a ${field.type}${field.enum ? ` (one of ${field.enum.join(", ")})` : ""}.`,
+                }),
+              );
+            }
+          }
           return Effect.tryPromise({
-            try: () =>
-              within(
-                Promise.resolve().then(() => handler(input.input)),
-                CALL_DEADLINE_MS,
-                `${input.id}.${input.method}`,
-              ),
+            try: () => writeSettingsFile(settingsPath(input.id), next),
             catch: (cause) => new PluginError({ pluginId: input.id, message: errorText(cause) }),
-          }).pipe(Effect.map((output) => (output === undefined ? {} : { output })));
+          }).pipe(
+            Effect.tap(() =>
+              Effect.promise(async () => {
+                plugin.stored = next;
+                const values = resolveSettings(schema, next);
+                for (const listener of plugin.settingsListeners) {
+                  try {
+                    await listener(values);
+                  } catch (cause) {
+                    console.error(`[plugin:${input.id}] settings listener failed:`, cause);
+                  }
+                }
+              }),
+            ),
+            Effect.map(() => ({ plugin: summaryOf(plugin) })),
+          );
+        }),
+      ),
+    listTools: refresh.pipe(
+      Effect.map(() =>
+        loaded.flatMap((plugin) =>
+          [...plugin.tools.values()].map((tool) => ({
+            plugin: plugin.summary.id,
+            name: tool.name,
+            description: tool.description,
+            ...(tool.inputSchema === undefined ? {} : { inputSchema: tool.inputSchema }),
+          })),
+        ),
+      ),
+    ),
+    callTool: (input) =>
+      find(input.plugin).pipe(
+        Effect.flatMap((plugin) => {
+          const tool = plugin.tools.get(input.name);
+          return tool === undefined
+            ? Effect.fail(
+                new PluginError({
+                  pluginId: input.plugin,
+                  message: `It has no tool "${input.name}". List them with t3_plugin_tools_list.`,
+                }),
+              )
+            : callWithDeadline(input.plugin, input.name, () => tool.handler(input.input));
         }),
       ),
   } satisfies PluginHost["Service"];
