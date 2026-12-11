@@ -16,7 +16,6 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
-import { modelSelectionsEqual } from "@t3tools/shared/model";
 
 import { forkParked } from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -24,6 +23,7 @@ import {
   invalidatesBackgroundCompaction,
   shouldPrepareBackgroundCompaction,
   type BackgroundCompactionSource,
+  type BackgroundCompactionStart,
   type PreparedBackgroundCompaction,
 } from "./BackgroundCompaction.ts";
 import * as Orchestrator from "./Orchestrator.ts";
@@ -31,6 +31,7 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 
 type Entry =
+  | { readonly state: "starting"; readonly source: BackgroundCompactionStart }
   | { readonly state: "preparing"; readonly source: BackgroundCompactionSource }
   | ({ readonly state: "ready" | "applying" } & PreparedBackgroundCompaction);
 
@@ -49,7 +50,13 @@ export class BackgroundCompactions extends Context.Service<
     readonly take: (compaction: PreparedBackgroundCompaction) => Effect.Effect<boolean>;
     /** Removes a taken one; false when the watcher dropped it while it was applied. */
     readonly release: (compaction: PreparedBackgroundCompaction) => Effect.Effect<boolean>;
-    readonly begin: (source: BackgroundCompactionSource) => Effect.Effect<boolean>;
+    /** Registers a prepare before its first read, so every invalidation reaches it. */
+    readonly reserve: (start: BackgroundCompactionStart) => Effect.Effect<boolean>;
+    /** False when the reserved start was dropped meanwhile. */
+    readonly begin: (
+      start: BackgroundCompactionStart,
+      source: BackgroundCompactionSource,
+    ) => Effect.Effect<boolean>;
     /** False when the entry was dropped while it was being prepared. */
     readonly finish: (
       source: BackgroundCompactionSource,
@@ -57,13 +64,13 @@ export class BackgroundCompactions extends Context.Service<
     ) => Effect.Effect<boolean>;
     readonly has: (providerThreadId: ProviderThreadId) => Effect.Effect<boolean>;
     readonly dropWhere: (
-      predicate: (source: BackgroundCompactionSource) => boolean,
+      predicate: (source: BackgroundCompactionSource | BackgroundCompactionStart) => boolean,
     ) => Effect.Effect<ReadonlyArray<Entry>>;
   }
 >()("t3/orchestration-v2/BackgroundCompactionService/BackgroundCompactions") {}
 
-const sourceOf = (entry: Entry): BackgroundCompactionSource =>
-  entry.state === "preparing" ? entry.source : entry;
+const sourceOf = (entry: Entry): BackgroundCompactionSource | BackgroundCompactionStart =>
+  entry.state === "starting" || entry.state === "preparing" ? entry.source : entry;
 
 export const layer = Layer.effect(
   BackgroundCompactions,
@@ -98,12 +105,25 @@ export const layer = Layer.effect(
           return [true, next];
         });
       }),
-      begin: Effect.fnUntraced(function* (source) {
+      reserve: Effect.fnUntraced(function* (start) {
         return yield* Ref.modify(entries, (current) =>
-          current.has(source.providerThreadId)
+          current.has(start.providerThreadId)
             ? [false, current]
-            : [true, new Map(current).set(source.providerThreadId, { state: "preparing", source })],
+            : [
+                true,
+                new Map(current).set(start.providerThreadId, { state: "starting", source: start }),
+              ],
         );
+      }),
+      begin: Effect.fnUntraced(function* (start, source) {
+        return yield* Ref.modify(entries, (current) => {
+          const entry = current.get(start.providerThreadId);
+          if (entry?.state !== "starting" || entry.source !== start) return [false, current];
+          return [
+            true,
+            new Map(current).set(source.providerThreadId, { state: "preparing", source }),
+          ];
+        });
       }),
       finish: Effect.fnUntraced(function* (source, prepared) {
         return yield* Ref.modify(entries, (current) => {
@@ -157,34 +177,9 @@ export const make = Effect.gen(function* () {
     }
   });
 
-  // An event that came between prepare's reads and its entry found nothing to drop, so the
-  // state it changed is read again once the entry exists.
-  const stillCurrent = Effect.fnUntraced(
-    function* (source: BackgroundCompactionSource, runId: RunId) {
-      if (!(yield* enabled)) return false;
-      const run = yield* projections.getRun(source.appThreadId, runId);
-      const { providerThreads } = yield* projections.getThreadRecords(
-        source.appThreadId,
-        ["providerThreads"],
-        { providerThreadIds: [source.providerThreadId] },
-      );
-      const providerThread = providerThreads.find(
-        (candidate) => candidate.id === source.providerThreadId,
-      );
-      return (
-        run?.status === "running" &&
-        run.providerThreadId === source.providerThreadId &&
-        modelSelectionsEqual(run.modelSelection, source.modelSelection) &&
-        providerThread?.providerSessionId === source.providerSessionId &&
-        providerThread.nativeThreadRef?.nativeId === source.sourceNativeThreadId &&
-        (!source.headUnsetAtCut || providerThread.nativeConversationHeadRef === null)
-      );
-    },
-    Effect.orElseSucceed(() => false),
-  );
-
   const prepare = Effect.fn("BackgroundCompactionService.prepare")(
     function* (input: {
+      readonly start: BackgroundCompactionStart;
       readonly threadId: ThreadId;
       readonly runId: RunId | undefined;
       readonly runAttemptId: RunAttemptId;
@@ -234,11 +229,7 @@ export const make = Effect.gen(function* () {
         headUnsetAtCut: providerThread.nativeConversationHeadRef === null,
         usedTokensAtCut: input.usedTokens,
       };
-      if (!(yield* compactions.begin(source))) return;
-      if (!(yield* stillCurrent(source, run.id))) {
-        yield* compactions.dropWhere((candidate) => candidate === source);
-        return;
-      }
+      if (!(yield* compactions.begin(input.start, source))) return;
       yield* Effect.logInfo("background compaction started", {
         threadId: input.threadId,
         providerThreadId: providerThread.id,
@@ -281,10 +272,15 @@ export const make = Effect.gen(function* () {
         ),
       );
     },
-    Effect.catchCauseIf(
-      (cause) => !Cause.hasInterruptsOnly(cause),
-      (cause) => Effect.logWarning("background compaction skipped", { cause }),
-    ),
+    (effect, input) =>
+      effect.pipe(
+        Effect.catchCauseIf(
+          (cause) => !Cause.hasInterruptsOnly(cause),
+          (cause) => Effect.logWarning("background compaction skipped", { cause }),
+        ),
+        // A prepare that stopped before it began leaves no start behind.
+        Effect.ensuring(compactions.dropWhere((candidate) => candidate === input.start)),
+      ),
   );
 
   const start = Effect.fn("BackgroundCompactionService.start")(function* () {
@@ -395,10 +391,16 @@ export const make = Effect.gen(function* () {
       )
         return;
       failed.delete(event.payload.providerThreadId);
+      const start = {
+        appThreadId: event.threadId,
+        providerThreadId: event.payload.providerThreadId,
+      };
+      if (!(yield* compactions.reserve(start))) return;
       yield* FiberMap.run(
         preparing,
         event.payload.providerThreadId,
         prepare({
+          start,
           threadId: event.threadId,
           runId: event.runId,
           runAttemptId: event.payload.runAttemptId,

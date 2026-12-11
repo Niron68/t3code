@@ -630,6 +630,7 @@ export const layer: Layer.Layer<
         readonly providerThreadUpdate?: OrchestrationV2ProviderThread;
         /** Checked right before the write; false leaves the run as it is. */
         readonly beforeWrite?: Effect.Effect<boolean>;
+        readonly additionalEvents?: ReadonlyArray<OrchestrationV2DomainEvent>;
       }) {
         const { run, rootNode, attempt, turnItems, now, status } = input;
         const runId = run.id;
@@ -693,7 +694,7 @@ export const layer: Layer.Layer<
           runId,
           activeAttemptId: attempt.id,
           expectedStatus: "starting",
-          events,
+          events: [...events, ...(input.additionalEvents ?? [])],
         });
         // A steering restart that cannot start still ends a run whose earlier turns counted.
         if (written.committed) {
@@ -721,15 +722,14 @@ export const layer: Layer.Layer<
       >;
       readonly discard: ProviderAdapter.ProviderAdapterV2SessionRuntime["discardPreparedCompaction"];
       readonly sessionThreshold: number | undefined;
-      readonly compactionCommand: boolean;
-      readonly slashCommand: boolean;
+      readonly message: "compaction" | "other_slash" | "normal";
       readonly run: OrchestrationV2Run;
       readonly rootNode: OrchestrationV2ExecutionNode;
       readonly attempt: OrchestrationV2RunAttempt;
       readonly providerThread: OrchestrationV2ProviderThread;
       readonly projection: Pick<
         OrchestrationV2ThreadProjection,
-        "runs" | "attempts" | "providerTurns" | "turnItems"
+        "runs" | "attempts" | "providerTurns" | "turnItems" | "contextHandoffs"
       >;
       readonly driver: OrchestrationV2ProviderThread["driver"];
     }) {
@@ -759,14 +759,13 @@ export const layer: Layer.Layer<
       const reason = matches
         ? backgroundCompactionApplyReason({
             compaction,
-            compactionCommand: input.compactionCommand,
-            slashCommand: input.slashCommand,
+            message: input.message,
             usageByRun: providerThreadUsageByRun(input.projection, providerThread.id, run.ordinal),
             sessionThreshold: input.sessionThreshold,
           })
         : null;
       // Kept for a later turn only while it still fits the session and nothing asked to compact.
-      if (reason === null && matches && !input.compactionCommand) return "unused" as const;
+      if (reason === null && matches && input.message !== "compaction") return "unused" as const;
       if (!(yield* backgroundCompactions.take(compaction))) return "unused" as const;
       const stale = Effect.gen(function* () {
         yield* discard;
@@ -814,11 +813,37 @@ export const layer: Layer.Layer<
           type: "compaction" as const,
           title: "Context compacted",
           driver: input.driver,
-          ...(compaction.prepared.afterTokenCount === undefined
-            ? {}
-            : { afterTokenCount: compaction.prepared.afterTokenCount }),
         };
         const signal = "background-compaction";
+        // The copy holds everything the source session did, so history delivered to the source
+        // stays delivered; otherwise a missed run's retry would be sent into the copy again.
+        const sourceNativeThreadId = providerThread.nativeThreadRef?.nativeId;
+        const copyNativeThreadId = applied.nativeThreadRef?.nativeId;
+        const carriedHandoffs = yield* Effect.forEach(
+          input.projection.contextHandoffs.filter(
+            (handoff) =>
+              handoff.toProviderThreadId === providerThread.id &&
+              handoff.delivery !== undefined &&
+              handoff.delivery.status !== "pending" &&
+              handoff.delivery.nativeThreadId === sourceNativeThreadId,
+          ),
+          (handoff) =>
+            Effect.gen(function* () {
+              return {
+                id: yield* idAllocator.allocate.event({ threadId: run.threadId }),
+                type: "context-handoff.updated" as const,
+                threadId: run.threadId,
+                runId: run.id,
+                providerInstanceId: run.providerInstanceId,
+                occurredAt: now,
+                payload: {
+                  ...handoff,
+                  delivery: { ...handoff.delivery!, nativeThreadId: copyNativeThreadId! },
+                  updatedAt: now,
+                },
+              } satisfies OrchestrationV2DomainEvent;
+            }),
+        );
         if (reason === "compaction_command") {
           const committed = yield* settleRunBeforeStart({
             run,
@@ -834,6 +859,7 @@ export const layer: Layer.Layer<
             item,
             providerThreadUpdate: { ...switched, status: "idle" },
             beforeWrite: claim,
+            additionalEvents: carriedHandoffs,
           });
           if (dropped) return yield* stale;
           if (!committed) yield* discard;
@@ -885,6 +911,7 @@ export const layer: Layer.Layer<
             occurredAt: now,
             payload: switched,
           },
+          ...carriedHandoffs,
         ];
         if (!(yield* claim)) return yield* stale;
         const written = yield* eventSink.writeIfRunCurrent({
@@ -1666,6 +1693,7 @@ export const layer: Layer.Layer<
         manualResume ||
         run.freshContext === true ||
         run.restartContinuationOfRunId !== undefined ||
+        attempt.reason === "steering_restart" ||
         providerThread.status === "error" ||
         projection.runs.some(
           (other) =>
@@ -1684,9 +1712,11 @@ export const layer: Layer.Layer<
             session.compactionThreshold?.(preparedCompaction.sourceNativeThreadId) ??
             Effect.undefined
           ),
-          compactionCommand: isCompactionCommandMessage(providerMessage),
-          slashCommand:
-            !isCompactionCommandMessage(providerMessage) && isSlashCommandMessage(providerMessage),
+          message: isCompactionCommandMessage(providerMessage)
+            ? "compaction"
+            : isSlashCommandMessage(providerMessage)
+              ? "other_slash"
+              : "normal",
           run,
           rootNode,
           attempt,
