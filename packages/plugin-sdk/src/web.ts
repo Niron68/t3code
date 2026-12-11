@@ -9,7 +9,12 @@ import type * as React from "react";
 export type PluginSettingValue = string | number | boolean;
 
 /** Named places in the app plugins can render into. */
-export type PluginSlotName = "app.overlay" | "sidebar.footer" | "sidebar.sections" | "chat.header";
+export type PluginSlotName =
+  | "app.overlay"
+  | "sidebar.footer"
+  | "sidebar.sections"
+  | "chat.header"
+  | "thread.pullRequest";
 
 /** A thread's state as its row in the threads list shows it. */
 export type PluginThreadStatus =
@@ -88,6 +93,19 @@ export interface PluginUi {
   readonly ThreadStatusDot: AnyComponent;
   /** The CSS classes of a status dot's color. */
   readonly threadStatusDotClass: (status: PluginThreadStatus) => string;
+}
+
+/** Props of the `thread.pullRequest` slot, under the merge request row of a thread's details. */
+export interface PullRequestSlotProps {
+  readonly environmentId: string;
+  readonly threadId: string;
+  readonly number: number;
+  readonly url: string;
+  readonly title: string | null;
+  readonly state: string | null;
+  readonly isDraft: boolean;
+  /** The merge request's source branch, once its details have loaded. */
+  readonly branch: string | null;
 }
 
 export interface ChatHeaderSlotProps {

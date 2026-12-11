@@ -1,3 +1,5 @@
+import { PluginSlot } from "../../plugins/PluginSlot";
+import { pullRequestSlotProps } from "../../plugins/pullRequestSlot";
 import { ThreadDetailsMoreButton } from "./ThreadDetailsControl";
 import type {
   EnvironmentId,
@@ -189,22 +191,28 @@ export function ThreadDetailsThreadPrRows({
         ) ?? project);
   if (number === undefined || url === undefined) return null;
   return (
-    <ThreadDetailsPrRows
-      threadRef={threadRef}
-      projectId={thread?.projectId ?? null}
-      links={thread?.pullRequests ?? []}
-      currentLink={currentLink}
-      onOpenLink={openPrLink}
-      environmentId={threadRef.environmentId}
-      pr={pr}
-      number={number}
-      reference={currentLink}
-      status={displayed.status}
-      project={rowProject}
-      label={`#${number}${pr?.title.trim() ? `: ${pr.title}` : ""}`}
-      onOpen={(event) => openPrLink(event, url)}
-      composerTarget={composerTarget}
-      {...(onActed ? { onActed } : {})}
-    />
+    <>
+      <ThreadDetailsPrRows
+        threadRef={threadRef}
+        projectId={thread?.projectId ?? null}
+        links={thread?.pullRequests ?? []}
+        currentLink={currentLink}
+        onOpenLink={openPrLink}
+        environmentId={threadRef.environmentId}
+        pr={pr}
+        number={number}
+        reference={currentLink}
+        status={displayed.status}
+        project={rowProject}
+        label={`#${number}${pr?.title.trim() ? `: ${pr.title}` : ""}`}
+        onOpen={(event) => openPrLink(event, url)}
+        composerTarget={composerTarget}
+        {...(onActed ? { onActed } : {})}
+      />
+      <PluginSlot
+        name="thread.pullRequest"
+        props={pullRequestSlotProps(threadRef, number, url, pr)}
+      />
+    </>
   );
 }
