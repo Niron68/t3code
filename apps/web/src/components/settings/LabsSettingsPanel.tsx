@@ -333,7 +333,7 @@ function BackgroundCompactionRow() {
       description={
         <>
           {gt`Compacts a thread's context while the agent keeps working, so threads stop waiting on it. In testing, pauses of 7 to 16 seconds dropped to under 20 milliseconds.`}{" "}
-          {gt`Works with Codex.`}
+          {gt`Works with Codex and Claude.`}
         </>
       }
       control={

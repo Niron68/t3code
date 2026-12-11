@@ -17546,7 +17546,7 @@
   "1fdf38562bbcf86e": "Nach einer Claude- oder Codex-Runde eine vorhergesagte nächste Nachricht im leeren Eingabefeld anzeigen. Tab übernimmt sie. Jede ist eine zusätzliche gecachte Anfrage in deinem Tarif. Erfordert Codex 0.165+. Claude-Threads werden nach einem Neustart aktualisiert.",
   "ab8c13ed56c1c28b": "Nächsten Prompt vorschlagen",
   "1014cfe7025cfac2": "Komprimiert den Kontext eines Threads, während der Agent weiterarbeitet, sodass Threads nicht mehr darauf warten. In Tests sanken Pausen von 7 bis 16 Sekunden auf unter 20 Millisekunden.",
-  "fb58f730b77a862c": "Funktioniert mit Codex.",
+  "71c6463326234e24": "Funktioniert mit Codex und Claude.",
   "bfe8496c33b2169d": "Komprimierung im Hintergrund",
   "4674823505f89562": "Agenten erreichen HTTP-MCP-Server über T3 Code, das sie anmeldet und die Anmeldung aus der Konfiguration des Agenten heraushält. Anderswo angemeldete Server werden hier neu angemeldet. Offene Threads wechseln, sobald ihr Agent neu startet.",
   "889c35cc22f62748": "MCP-Gateway",

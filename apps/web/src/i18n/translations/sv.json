@@ -17371,7 +17371,7 @@
   "1fdf38562bbcf86e": "Visa ett förutsagt nästa meddelande i det tomma inmatningsfältet efter en omgång med Claude eller Codex. Tab använder det. Varje förslag är en extra cachad begäran i ditt abonnemang. Kräver Codex 0.165+. Claude-trådar uppdateras vid omstart.",
   "ab8c13ed56c1c28b": "Föreslå nästa prompt",
   "1014cfe7025cfac2": "Komprimerar en tråds kontext medan agenten fortsätter arbeta, så att trådar slutar vänta på den. I tester sjönk pauser på 7 till 16 sekunder till under 20 millisekunder.",
-  "fb58f730b77a862c": "Fungerar med Codex.",
+  "71c6463326234e24": "Fungerar med Codex och Claude.",
   "bfe8496c33b2169d": "Komprimering i bakgrunden",
   "4674823505f89562": "Agenter når HTTP MCP-servrar via T3 Code, som loggar in på dem och håller inloggningen borta från agentens konfiguration. Servrar som är inloggade någon annanstans loggar in här igen. Öppna trådar byter när deras agent startar om.",
   "889c35cc22f62748": "MCP-gateway",
