@@ -54,7 +54,6 @@ const compaction: PreparedBackgroundCompaction = {
     nativeThreadId: "native-copy",
     sourceNativeThreadId: "native-source",
     cutPoint: "cut-uuid",
-    modelSelection,
     afterTokenCount: 8_000,
   },
 };
@@ -179,6 +178,11 @@ describe("invalidatesBackgroundCompaction", () => {
       event("thread.provider-switched", {}),
       event("thread.archived", {}),
       event("thread.deleted", {}),
+      // Force stop or an idle release ends the session the copy was made on.
+      event("provider-session.detached", {
+        providerSessionId: source.providerSessionId,
+        detachedAt: now,
+      }),
     ];
     for (const movedOn of moved) {
       expect(invalidatesBackgroundCompaction(source, movedOn), movedOn.type).toBe(true);
@@ -193,6 +197,10 @@ describe("invalidatesBackgroundCompaction", () => {
         providerThreadId: ProviderThreadId.make("other"),
       }),
       event("thread.archived", {}, ThreadId.make("other-thread")),
+      event("provider-session.detached", {
+        providerSessionId: ProviderSessionId.make("other-session"),
+        detachedAt: now,
+      }),
     ];
     for (const kept of unchanged) {
       expect(invalidatesBackgroundCompaction(source, kept), kept.type).toBe(false);

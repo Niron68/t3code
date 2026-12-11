@@ -725,7 +725,7 @@ export const layer: Layer.Layer<
       readonly providerThread: OrchestrationV2ProviderThread;
       readonly projection: Pick<
         OrchestrationV2ThreadProjection,
-        "runs" | "attempts" | "providerTurns" | "turnItems"
+        "thread" | "runs" | "attempts" | "providerTurns" | "turnItems"
       >;
       readonly driver: OrchestrationV2ProviderThread["driver"];
     }) {
@@ -736,10 +736,11 @@ export const layer: Layer.Layer<
         providerThreadId: providerThread.id,
       };
       const discard = input.discard?.(compaction.prepared) ?? Effect.void;
-      const enabled = yield* serverSettings.getSettings.pipe(
+      const readEnabled = serverSettings.getSettings.pipe(
         Effect.map((settings) => settings.backgroundCompactionEnabled),
         Effect.orElseSucceed(() => false),
       );
+      const enabled = yield* readEnabled;
       if (!enabled) {
         if (yield* backgroundCompactions.take(compaction)) {
           yield* discard;
@@ -768,7 +769,11 @@ export const layer: Layer.Layer<
         return "unused" as const;
       }
       const applied = yield* input
-        .applyPreparedCompaction({ providerThread, prepared: compaction.prepared })
+        .applyPreparedCompaction({
+          providerThread,
+          prepared: compaction.prepared,
+          modelSelection: compaction.modelSelection,
+        })
         .pipe(
           Effect.catchCause((cause) =>
             Effect.logWarning("background compaction could not be applied", {
@@ -778,6 +783,40 @@ export const layer: Layer.Layer<
           ),
         );
       if (applied === null) {
+        yield* discard;
+        yield* Effect.logInfo("background compaction stale, compacting as before", logContext);
+        return "unused" as const;
+      }
+      // Taking the entry hid it from the watcher, so what it would have dropped on is checked
+      // here. Uncommitted, the thread stays on its source session, which still holds everything.
+      const current = yield* projectionStore
+        .getTurnStartContext(run.threadId, run.id)
+        .pipe(Effect.orElseSucceed(() => undefined));
+      const currentProviderThread = current?.providerThreads.find(
+        (candidate) => candidate.id === providerThread.id,
+      );
+      const currentRun = current?.runs.find((candidate) => candidate.id === run.id);
+      const seenItems = new Set(input.projection.turnItems.map((item) => item.id));
+      if (
+        !(yield* readEnabled) ||
+        current === undefined ||
+        currentProviderThread === undefined ||
+        currentRun === undefined ||
+        !backgroundCompactionMatches(compaction, {
+          providerThread: currentProviderThread,
+          run: currentRun,
+        }) ||
+        !modelSelectionsEqual(
+          current.thread.modelSelection,
+          input.projection.thread.modelSelection,
+        ) ||
+        current.turnItems.some(
+          (item) =>
+            item.type === "compaction" &&
+            item.providerThreadId === providerThread.id &&
+            !seenItems.has(item.id),
+        )
+      ) {
         yield* discard;
         yield* Effect.logInfo("background compaction stale, compacting as before", logContext);
         return "unused" as const;

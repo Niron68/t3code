@@ -3180,6 +3180,11 @@ describe("ClaudeAdapterV2 background compaction", () => {
           providerThread,
           modelSelection: CLAUDE_TEST_MODEL_SELECTION,
         });
+        const applyInput = {
+          providerThread,
+          prepared,
+          modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+        };
         assert.equal(prepared.sourceNativeThreadId, sourceSessionId);
         assert.equal(prepared.cutPoint, uuid(3));
         assert.equal(prepared.afterTokenCount, 8_000);
@@ -3208,7 +3213,7 @@ describe("ClaudeAdapterV2 background compaction", () => {
           ["/compact"],
         );
         // Applying waits for the turn boundary.
-        assert.isNull(yield* runtime.applyPreparedCompaction!({ providerThread, prepared }));
+        assert.isNull(yield* runtime.applyPreparedCompaction!(applyInput));
 
         yield* fileSystem.writeFileString(
           sourcePath,
@@ -3259,13 +3264,13 @@ describe("ClaudeAdapterV2 background compaction", () => {
           sourcePath,
           `${[...beforeCut, ...afterCut, compactedSource].join("\n")}\n`,
         );
-        assert.isNull(yield* runtime.applyPreparedCompaction!({ providerThread, prepared }));
+        assert.isNull(yield* runtime.applyPreparedCompaction!(applyInput));
         // So does a rewind to before the cut.
         yield* fileSystem.writeFileString(
           sourcePath,
           `${[...beforeCut.slice(0, 2), entry(7, "user", "Rewound").replace(`"parentUuid":"${uuid(6)}"`, `"parentUuid":"${uuid(2)}"`)].join("\n")}\n`,
         );
-        assert.isNull(yield* runtime.applyPreparedCompaction!({ providerThread, prepared }));
+        assert.isNull(yield* runtime.applyPreparedCompaction!(applyInput));
         // So do parallel tool calls written as two branches after the cut: resume loads both.
         yield* fileSystem.writeFileString(
           sourcePath,
@@ -3279,14 +3284,14 @@ describe("ClaudeAdapterV2 background compaction", () => {
             ...afterCut,
           ].join("\n")}\n`,
         );
-        assert.isNull(yield* runtime.applyPreparedCompaction!({ providerThread, prepared }));
+        assert.isNull(yield* runtime.applyPreparedCompaction!(applyInput));
 
         // The last entry is still half written when the turn ends.
         yield* fileSystem.writeFileString(
           sourcePath,
           `${[...beforeCut, afterCut[0]].join("\n")}\n${afterCut[1]!.slice(0, 40)}`,
         );
-        const applied = yield* runtime.applyPreparedCompaction!({ providerThread, prepared });
+        const applied = yield* runtime.applyPreparedCompaction!(applyInput);
         assert.equal(applied?.id, providerThread.id);
         assert.equal(applied?.nativeThreadRef?.nativeId, prepared.nativeThreadId);
         const copy = (yield* fileSystem.readFileString(
@@ -3339,6 +3344,61 @@ describe("ClaudeAdapterV2 background compaction", () => {
           providerThreadTurns: [],
         });
         assert.equal(rolledBack.providerThread.nativeConversationHeadRef?.nativeId, tail[2].uuid);
+
+        // Each later switch copies from the one before, so the cursor is several copies back.
+        let newest = { sessionId: prepared.nativeThreadId, uuid: tail[2].uuid };
+        for (let hop = 1; hop <= 5; hop++) {
+          const copy = {
+            sessionId: `33333333-3333-4333-8333-${String(hop).padStart(12, "0")}`,
+            uuid: `cccccccc-0000-4000-8000-${String(hop).padStart(12, "0")}`,
+          };
+          yield* fileSystem.writeFileString(
+            NodePath.join(projectDir, `${copy.sessionId}.jsonl`),
+            `${JSON.stringify({
+              type: "assistant",
+              uuid: copy.uuid,
+              parentUuid: null,
+              sessionId: copy.sessionId,
+              cwd: "/workspace",
+              isSidechain: false,
+              timestamp: "2026-12-10T00:00:00.000Z",
+              message: { role: "assistant", content: [{ type: "text", text: "done" }] },
+              forkedFrom: { sessionId: newest.sessionId, messageUuid: newest.uuid },
+            })}\n`,
+          );
+          newest = copy;
+        }
+        const rolledBackAfterSwitches = yield* runtime.rollbackThread({
+          providerThread: {
+            ...applied!,
+            nativeThreadRef: { ...applied!.nativeThreadRef!, nativeId: newest.sessionId },
+          },
+          target: {
+            type: "provider_turn",
+            checkpointId: CheckpointId.make("checkpoint-bg-compaction"),
+            appRunOrdinal: 1,
+            providerTurn: {
+              id: ProviderTurnId.make("provider-turn-bg-compaction"),
+              providerThreadId: providerThread.id,
+              nodeId: NodeId.make("node-bg-compaction"),
+              runAttemptId: RunAttemptId.make("attempt-claude-bg-compaction"),
+              nativeTurnRef: {
+                driver: ClaudeAdapterV2.CLAUDE_PROVIDER,
+                nativeId: uuid(6),
+                strength: "weak",
+              },
+              ordinal: 1,
+              status: "completed",
+              startedAt: now,
+              completedAt: now,
+            },
+          },
+          providerThreadTurns: [],
+        });
+        assert.equal(
+          rolledBackAfterSwitches.providerThread.nativeConversationHeadRef?.nativeId,
+          newest.uuid,
+        );
       }).pipe(
         Effect.provide(
           Layer.mergeAll(

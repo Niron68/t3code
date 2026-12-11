@@ -16658,15 +16658,17 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         const resolveCopiedCursor: (
           nativeThreadId: string,
           cursor: string,
-          depth?: number,
+          visited?: ReadonlySet<string>,
         ) => Effect.Effect<string | undefined> = Effect.fn("ClaudeAdapterV2.resolveCopiedCursor")(
-          function* (nativeThreadId: string, cursor: string, depth = 3) {
+          function* (nativeThreadId: string, cursor: string, visited = new Set<string>()) {
+            if (visited.has(nativeThreadId)) return undefined;
+            const seen = new Set(visited).add(nativeThreadId);
             const transcript = yield* readTranscript(nativeThreadId);
             if (transcript === undefined) return undefined;
             const found = claudeCursorInTranscript(transcript.text, cursor);
-            if (found.uuid !== undefined || depth === 0) return found.uuid;
+            if (found.uuid !== undefined) return found.uuid;
             for (const source of found.sources) {
-              const sourceCursor = yield* resolveCopiedCursor(source, cursor, depth - 1);
+              const sourceCursor = yield* resolveCopiedCursor(source, cursor, seen);
               const copy =
                 sourceCursor === undefined
                   ? undefined
@@ -16823,7 +16825,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               nativeThreadId: forked.sessionId,
               sourceNativeThreadId,
               cutPoint,
-              modelSelection: prepareInput.modelSelection,
             };
             const compaction = yield* compactCopy(live, threadId, forked.sessionId).pipe(
               Effect.timeout(CLAUDE_BACKGROUND_COMPACTION_TIMEOUT),

@@ -717,7 +717,6 @@ export interface ProviderAdapterV2PreparedCompaction {
   readonly sourceNativeThreadId: string;
   /** The last completed native item of the source the copy holds; what follows it is the tail. */
   readonly cutPoint: string;
-  readonly modelSelection: ModelSelection;
   /** The copy's context size right after compaction, before the tail, when the provider reports it. */
   readonly afterTokenCount?: number;
 }
@@ -900,6 +899,8 @@ export interface ProviderAdapterV2SessionRuntime {
   readonly applyPreparedCompaction?: (input: {
     readonly providerThread: OrchestrationV2ProviderThread;
     readonly prepared: ProviderAdapterV2PreparedCompaction;
+    /** The selection the copy was prepared with. */
+    readonly modelSelection: ModelSelection;
   }) => Effect.Effect<OrchestrationV2ProviderThread | null, ProviderAdapterV2Error>;
   /**
    * Where the provider compacts this native session by itself, when it knows and token usage

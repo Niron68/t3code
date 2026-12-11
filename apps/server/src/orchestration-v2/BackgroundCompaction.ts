@@ -79,6 +79,9 @@ export function invalidatesBackgroundCompaction(
         event.threadId === source.appThreadId &&
         !modelSelectionsEqual(event.payload.modelSelection, source.modelSelection)
       );
+    // A prepare runs on its session's process, and a copy applies only through that session.
+    case "provider-session.detached":
+      return event.payload.providerSessionId === source.providerSessionId;
     case "thread.archived":
     case "thread.deleted":
     case "thread.provider-switched":
