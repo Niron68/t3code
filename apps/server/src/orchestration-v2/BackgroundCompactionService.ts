@@ -395,6 +395,9 @@ export const make = Effect.gen(function* () {
         appThreadId: event.threadId,
         providerThreadId: event.payload.providerThreadId,
       };
+      // A prepare still unwinding owns that thread until it ends; a reservation now would have
+      // no fiber to remove it, since the run below skips while one is registered.
+      if (yield* FiberMap.has(preparing, event.payload.providerThreadId)) return;
       if (!(yield* compactions.reserve(start))) return;
       yield* FiberMap.run(
         preparing,
