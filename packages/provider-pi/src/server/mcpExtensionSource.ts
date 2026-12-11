@@ -434,9 +434,10 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   });
   pi.registerCommand(COMPACTION_POINT_COMMAND, {
     description: "Report where Pi compacts, for T3 Code's background compaction",
-    handler: async (_args, ctx) => {
-      reportsCompactionPoint = true;
-      reportCompactionPoint(ctx.model, ctx);
+    handler: async (args, ctx) => {
+      reportsCompactionPoint = args.trim() !== "off";
+      if (reportsCompactionPoint) reportCompactionPoint(ctx.model, ctx);
+      else ctx.ui.setStatus(COMPACTION_POINT_STATUS, undefined);
     },
   });
 
@@ -483,7 +484,8 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
       Math.max(0, event.preparation.tokensBefore - prepared.tokensBefore);
     const contextWindow = ctx.model?.contextWindow;
     const reserve = event.preparation.settings?.reserveTokens ?? 0;
-    if (contextWindow === undefined || after >= contextWindow - reserve) return;
+    // Written so a missing or non-numeric value never counts as fitting.
+    if (!(after < (contextWindow ?? Number.NaN) - reserve)) return;
     return {
       compaction: {
         summary: prepared.summary,

@@ -765,6 +765,10 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
       // mid-compaction, so clears wait for compaction_end, which clears any summary: the
       // scheduler forgets its copy on every compaction, and a failed one leaves it installed.
       let preparedMayBeInstalled = false;
+      let nativeCompactions = 0;
+      const preparedHandOffPermit = Semaphore.makeUnsafe(1);
+      // Whether this adapter turned on the extension's compaction point reports.
+      let compactionPointReporting = false;
       const heldPrompts: Array<PiPromptSend> = [];
       // Prompts sent before the pump observed compaction_start are rejected
       // after it; they precede every prompt held since.
@@ -950,6 +954,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           Effect.sync(() => {
             nativeCompacting = false;
             preparedMayBeInstalled = false;
+            compactionPointReporting = false;
             rejectedHeldCount = 0;
             heldPrompts.length = 0;
           }),
@@ -2990,7 +2995,10 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
               if (activeConnection !== connection) return;
               // Tracked here rather than in handleSessionEvent, which also
               // replays buffered wake events after they were observed.
-              if (event["type"] === "compaction_start") nativeCompacting = true;
+              if (event["type"] === "compaction_start") {
+                nativeCompacting = true;
+                nativeCompactions += 1;
+              }
               if (event["type"] === "compaction_end") {
                 nativeCompacting = false;
                 if (preparedMayBeInstalled) {
@@ -3164,22 +3172,35 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         ).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
       });
 
-      const handPreparedCompaction = Effect.fnUntraced(function* (payload: unknown) {
-        const encoded =
-          payload === undefined ? "" : Buffer.from(yield* encodePiJson(payload)).toString("base64");
-        preparedMayBeInstalled = payload !== undefined;
-        // Extension commands run at once, even while a turn streams.
-        const result = yield* request({
-          type: "prompt",
-          message: `/${PI_T3_PREPARED_COMPACTION_COMMAND} ${encoded}`.trimEnd(),
-        });
-        const disposition = recordString(result, "disposition");
-        if (disposition !== undefined && disposition !== "handled") {
-          return yield* protocolError(
-            "T3 Code's Pi extension did not take the prepared compaction",
-          );
-        }
-      });
+      // One at a time, so a hand-off and a clear reach the extension in the order decided here.
+      // A hand-off passes `compactionsAtCopy`; a native compaction since then makes the copy stale.
+      const handPreparedCompaction = (payload: unknown, compactionsAtCopy?: number) =>
+        preparedHandOffPermit.withPermit(
+          Effect.gen(function* () {
+            if (payload !== undefined) {
+              if (nativeCompacting || compactionsAtCopy !== nativeCompactions) {
+                return yield* protocolError("Pi compacted by itself since the copy was taken");
+              }
+              preparedMayBeInstalled = true;
+            }
+            const encoded =
+              payload === undefined
+                ? ""
+                : Buffer.from(yield* encodePiJson(payload)).toString("base64");
+            // Extension commands run at once, even while a turn streams.
+            const result = yield* request({
+              type: "prompt",
+              message: `/${PI_T3_PREPARED_COMPACTION_COMMAND} ${encoded}`.trimEnd(),
+            });
+            const disposition = recordString(result, "disposition");
+            if (disposition !== undefined && disposition !== "handled") {
+              return yield* protocolError(
+                "T3 Code's Pi extension did not take the prepared compaction",
+              );
+            }
+            if (payload === undefined) preparedMayBeInstalled = false;
+          }),
+        );
 
       const clearPreparedCompaction = Effect.suspend(() =>
         closed || nativeCompacting || !preparedMayBeInstalled
@@ -3225,6 +3246,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             return yield* protocolError(`Pi cannot load ${modelKey} without extensions`);
           }
           let handed = false;
+          const compactionsAtCopy = nativeCompactions;
           const helper = Effect.gen(function* () {
             const dir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-pi-compaction-" });
             // Complete lines only: Pi repairs a torn last line by appending to the file it reads.
@@ -3302,17 +3324,20 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
               return yield* protocolError("Pi changed session or model while the copy compacted");
             }
             handed = true;
-            yield* handPreparedCompaction({
-              sessionFile,
-              model: modelKey,
-              leafId,
-              summary,
-              firstKeptEntryId,
-              tokensBefore,
-              estimatedTokensAfter,
-              usage: recordField(result, "usage"),
-              details: recordField(result, "details"),
-            });
+            yield* handPreparedCompaction(
+              {
+                sessionFile,
+                model: modelKey,
+                leafId,
+                summary,
+                firstKeptEntryId,
+                tokensBefore,
+                estimatedTokensAfter,
+                usage: recordField(result, "usage"),
+                details: recordField(result, "details"),
+              },
+              compactionsAtCopy,
+            );
             return {
               nativeThreadId: sessionFile,
               sourceNativeThreadId: sessionFile,
@@ -3752,10 +3777,26 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           }
           serviceTierMayBeSet = serviceTier !== null;
         }
-        // Each turn, so a setting turned on mid-session or a reloaded extension reports too.
+      });
+
+      // Before every turn; cleanup runs on wakes too. Best effort: without it Pi compacts as before.
+      const syncBackgroundCompaction = Effect.fnUntraced(function* (continuation: boolean) {
         if (yield* backgroundCompactionEnabled) {
-          yield* request({ type: "prompt", message: `/${PI_T3_COMPACTION_POINT_COMMAND}` });
+          if (continuation) return;
+          // Each turn, so a setting turned on mid-session or a reloaded extension reports too.
+          yield* request({ type: "prompt", message: `/${PI_T3_COMPACTION_POINT_COMMAND}` }).pipe(
+            Effect.tap(() => Effect.sync(() => (compactionPointReporting = true))),
+            Effect.ignore,
+          );
+          return;
         }
+        // Turned off since: nothing T3 handed over may outlive the setting.
+        yield* clearPreparedCompaction;
+        if (!compactionPointReporting) return;
+        yield* request({ type: "prompt", message: `/${PI_T3_COMPACTION_POINT_COMMAND} off` }).pipe(
+          Effect.tap(() => Effect.sync(() => (compactionPointReporting = false))),
+          Effect.ignore,
+        );
       });
 
       const resolvePromptPayload = Effect.fnUntraced(function* (
@@ -3906,6 +3947,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
               turnInput.message.createdBy === "agent" &&
               turnInput.message.creationSource === "provider";
             if (!continuation) yield* applySelection(turnInput.modelSelection);
+            yield* syncBackgroundCompaction(continuation);
             if (turnInput.appThread.title !== appliedSessionName) {
               yield* request({
                 type: "set_session_name",

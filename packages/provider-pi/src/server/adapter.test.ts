@@ -5211,27 +5211,36 @@ describe("PiAdapterV2", () => {
             rejectHandOff &&
               String(request["message"]).startsWith(`/${PI_T3_PREPARED_COMPACTION_COMMAND} `)
               ? { ...response, data: { disposition: "ignored" } }
-              : response,
+              : // Reporting is best effort: a failure must not fail the turn.
+                request["message"] === `/${PI_T3_COMPACTION_POINT_COMMAND}`
+                ? { ...response, success: false, error: "busy" }
+                : response,
           ),
         );
         const compactionUsage = { input: 90_000, output: 2_000, cost: { total: 0.4 } };
+        let compactGate: Deferred.Deferred<void> | undefined;
         const forkFake = yield* makeFakePiWithResponses((request, response) =>
-          Effect.succeed(
-            request["type"] === "compact"
-              ? {
-                  ...response,
-                  data: {
-                    summary: "Earlier work",
-                    firstKeptEntryId: "a1",
-                    tokensBefore: 120_000,
-                    estimatedTokensAfter: 30_000,
-                    usage: compactionUsage,
-                    details: { readFiles: ["a.ts"], modifiedFiles: [] },
-                  },
-                }
-              : request["type"] === "set_model" && request["provider"] === "extension"
-                ? { ...response, success: false, error: "Model not found: extension/model-x" }
-                : response,
+          (request["type"] === "compact" && compactGate !== undefined
+            ? Deferred.await(compactGate)
+            : Effect.void
+          ).pipe(
+            Effect.as(
+              request["type"] === "compact"
+                ? {
+                    ...response,
+                    data: {
+                      summary: "Earlier work",
+                      firstKeptEntryId: "a1",
+                      tokensBefore: 120_000,
+                      estimatedTokensAfter: 30_000,
+                      usage: compactionUsage,
+                      details: { readFiles: ["a.ts"], modifiedFiles: [] },
+                    },
+                  }
+                : request["type"] === "set_model" && request["provider"] === "extension"
+                  ? { ...response, success: false, error: "Model not found: extension/model-x" }
+                  : response,
+            ),
           ),
         );
         const { runtime: plain } = yield* openRuntime(yield* makeFakePi);
@@ -5428,6 +5437,41 @@ describe("PiAdapterV2", () => {
           )
             break;
         }
+
+        // Pi compacting by itself while the copy compacts makes the copy stale; it is not handed over.
+        compactGate = yield* Deferred.make<void>();
+        fake.queueState({ sessionFile, model });
+        fake.queueState({ sessionFile, model });
+        const handedBeforeStale = handOffs();
+        const compactsBefore = forkFake.allRequests().length;
+        const stale = yield* runtime.prepareCompaction!({
+          providerThread,
+          modelSelection: modelSelection("default"),
+        }).pipe(Effect.flip, Effect.forkChild);
+        while (true) {
+          const sent = yield* forkFake.takeRequest("compact");
+          if (forkFake.allRequests().indexOf(sent) >= compactsBefore) break;
+        }
+        yield* fake.emit({ type: "compaction_start", reason: "threshold" });
+        yield* takeEvent(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.type === "compaction" &&
+            event.turnItem.status === "running",
+        );
+        yield* fake.emit({ type: "compaction_end", reason: "threshold", aborted: true });
+        yield* takeEvent(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.type === "compaction" &&
+            event.turnItem.status === "cancelled",
+        );
+        yield* Deferred.succeed(compactGate, undefined);
+        assert.deepInclude(yield* Fiber.join(stale), {
+          detail: "Pi compacted by itself since the copy was taken",
+        });
+        assert.equal(handOffs(), handedBeforeStale);
+
         yield* Ref.set(enabled, false);
         assert.isUndefined(yield* runtime.compactionThreshold!(sessionFile));
       }).pipe(Effect.scoped, Effect.provide(layerTest)),

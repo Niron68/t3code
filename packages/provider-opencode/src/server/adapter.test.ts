@@ -3752,7 +3752,10 @@ describe("OpenCodeAdapterV2", () => {
               },
             },
           ]),
-          nativeAssistant("msg-6", [{ type: "text", text: "The tests print TAIL-OUTPUT." }]),
+          nativeAssistant("msg-6", [
+            { type: "text", text: "The tests print TAIL-OUTPUT." },
+            { type: "file", mime: "image/png", url: "data:image/png;base64,AAAA" },
+          ]),
         ],
         copy: compactedCopy("copy", 4),
       });
@@ -3783,6 +3786,9 @@ describe("OpenCodeAdapterV2", () => {
       assert.include(part?.text ?? "", "bash returned: TAIL-OUTPUT");
       assert.include(part?.text ?? "", "Assistant: The tests print TAIL-OUTPUT.");
       assert.notInclude(part?.text ?? "", "running them");
+      // An unnamed inline attachment is named, never pasted in.
+      assert.include(part?.text ?? "", "Assistant attached a file (image/png)");
+      assert.notInclude(part?.text ?? "", "data:");
       assert.deepEqual(part?.metadata, { t3CompactedFrom: harness.sourceId });
 
       // Turns from before the switch name the source's messages; it still holds them uncompacted.
@@ -3881,6 +3887,31 @@ describe("OpenCodeAdapterV2", () => {
         harness.calls.promptAsync.map((call) => call.sessionID),
         [harness.sourceId],
       );
+    }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, McpProviderSessions.layer))),
+  );
+
+  it.effect("keeps the source when it gains a message while the copy is being written", () =>
+    Effect.gen(function* () {
+      let gainMessage = () => {};
+      const harness = yield* makeBackgroundCompactionHarness("late-message", {
+        source: BACKGROUND_COMPACTION_SOURCE,
+        copy: compactedCopy("copy", 4),
+        // Another client's message lands and the source is idle again before the switch.
+        onPrompt: async () => gainMessage(),
+      });
+      gainMessage = () =>
+        harness.sessions.set(harness.sourceId, [
+          ...BACKGROUND_COMPACTION_SOURCE,
+          nativeUser("msg-5", "one more thing"),
+        ]);
+
+      const moved = yield* harness.runtime.applyPreparedCompaction!({
+        providerThread: harness.providerThread,
+        prepared: harness.prepared,
+        modelSelection: harness.modelSelection,
+      });
+
+      assert.isNull(moved);
     }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, McpProviderSessions.layer))),
   );
 
