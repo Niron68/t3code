@@ -2386,7 +2386,7 @@
   "852caba091be79ab": "On a Mac, clone new worktrees from a checkout cached in the T3 home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.",
   "bfe8496c33b2169d": "Background compaction",
   "1014cfe7025cfac2": "Compacts a thread's context while the agent keeps working, so threads stop waiting on it. In testing, pauses of 7 to 16 seconds dropped to under 20 milliseconds.",
-  "fb58f730b77a862c": "Works with Codex.",
+  "71c6463326234e24": "Works with Codex and Claude.",
   "6bcab932555ed08c": "Reports go to the T3 team. A report you ask for is shown to you first in a card, with an outline of recent turns. Turn on Include the conversation there to add the messages of the turns the report is about.",
   "e16a9dad2a2b646f": "Connect an environment to try its betas.",
   "115808deb6cce3ae": "Beta: Agent feedback",

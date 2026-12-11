@@ -2394,7 +2394,7 @@
   "852caba091be79ab": "På en Mac klonas nya worktrees från en utcheckning som cachas i T3-hemmappen i stället för att varje fil skrivs. Använder Gits vanliga utcheckning när det inte går. Om du stänger av det tas cachen bort.",
   "bfe8496c33b2169d": "Komprimering i bakgrunden",
   "1014cfe7025cfac2": "Komprimerar en tråds kontext medan agenten fortsätter arbeta, så att trådar slutar vänta på den. I tester sjönk pauser på 7 till 16 sekunder till under 20 millisekunder.",
-  "fb58f730b77a862c": "Fungerar med Codex.",
+  "71c6463326234e24": "Fungerar med Codex och Claude.",
   "6bcab932555ed08c": "Rapporter skickas till T3-teamet. En rapport du ber om visas för dig först i ett kort med en översikt över de senaste omgångarna. Slå på Ta med konversationen där för att lägga till meddelandena från de omgångar rapporten gäller.",
   "e16a9dad2a2b646f": "Anslut en miljö för att prova dess betafunktioner.",
   "115808deb6cce3ae": "Beta: återkoppling från agenter",

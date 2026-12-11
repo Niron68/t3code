@@ -142,7 +142,7 @@ export function LabsScreen() {
         <GroupedSection
           key="compaction"
           title={m(msg`Beta: ${{ feature: m(msg("Background compaction")) }}`)}
-          footer={`${m(msg("Compacts a thread's context while the agent keeps working, so threads stop waiting on it. In testing, pauses of 7 to 16 seconds dropped to under 20 milliseconds."))} ${m(msg("Works with Codex."))}`}
+          footer={`${m(msg("Compacts a thread's context while the agent keeps working, so threads stop waiting on it. In testing, pauses of 7 to 16 seconds dropped to under 20 milliseconds."))} ${m(msg("Works with Codex and Claude."))}`}
         >
           {environments.map((entry) => (
             <MachineBetaRow
