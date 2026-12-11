@@ -1587,7 +1587,9 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                   ...openCodeContextUsage(turn.usage.lastStep, contextWindow, completedAt),
                 }),
           };
-          Object.assign(turn.providerTurn, providerTurn);
+          // Running usage is only reported, so a later report sees the turn as it was without it.
+          const { tokenUsage: _runningUsage, ...kept } = providerTurn;
+          Object.assign(turn.providerTurn, runningUsageAt === null ? providerTurn : kept);
           state.providerTurns.set(String(providerTurn.id), providerTurn);
           yield* emitProviderEvent({
             type: "provider_turn.updated",
@@ -4112,6 +4114,8 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
               sourceId == null ||
               sourceId !== prepared.sourceNativeThreadId ||
               model === null ||
+              // Turn start applies before it resumes the thread; unloaded, its work is invisible.
+              state === undefined ||
               sourceBusy()
             ) {
               return null;
@@ -4155,9 +4159,10 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
               { concurrency: "unbounded" },
             );
             const threshold = autoCompactThresholdFor(prepared.modelSelection.model);
-            // The tail is never cut short; one that does not fit leaves compaction to OpenCode.
+            // The tail is never cut short; one that does not fit, or an unknown compaction point,
+            // leaves compaction to OpenCode.
             if (
-              threshold !== undefined &&
+              threshold === undefined ||
               summary.tokens.output +
                 openCodeTokenEstimate(renderOpenCodeCompactionTail(kept)) +
                 openCodeTokenEstimate(tailText) >=

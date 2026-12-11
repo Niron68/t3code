@@ -59,6 +59,7 @@ import {
 import { makePiRpcConnection, type PiRpcRecord } from "./rpc.ts";
 import { loadMcpBridge } from "./mcpBridge.testkit.ts";
 import {
+  PI_T3_COMPACTION_POINT_COMMAND,
   PI_T3_COMPACTION_POINT_STATUS,
   PI_T3_PREPARED_COMPACTION_COMMAND,
   PI_T3_SERVICE_TIER_COMMAND,
@@ -271,9 +272,11 @@ const makeFakePiWithResponses = Effect.fnUntraced(function* (
   let currentModel = "default";
   const serviceTierCommand = `/${PI_T3_SERVICE_TIER_COMMAND}`;
   const extensionCommand = (message: unknown) =>
-    [serviceTierCommand, `/${PI_T3_PREPARED_COMPACTION_COMMAND}`].some((command) =>
-      String(message).startsWith(command),
-    );
+    [
+      serviceTierCommand,
+      `/${PI_T3_PREPARED_COMPACTION_COMMAND}`,
+      `/${PI_T3_COMPACTION_POINT_COMMAND}`,
+    ].some((command) => String(message).startsWith(command));
 
   const emit = (record: PiRpcRecord, chunkBytes?: number) =>
     Effect.gen(function* () {
@@ -5202,7 +5205,15 @@ describe("PiAdapterV2", () => {
           '{"type":"message","id":"a2","parentId":"a1","mess',
         ].join("\n");
         yield* fileSystem.writeFileString(sessionFile, live);
-        const fake = yield* makeFakePi;
+        let rejectHandOff = false;
+        const fake = yield* makeFakePiWithResponses((request, response) =>
+          Effect.succeed(
+            rejectHandOff &&
+              String(request["message"]).startsWith(`/${PI_T3_PREPARED_COMPACTION_COMMAND} `)
+              ? { ...response, data: { disposition: "ignored" } }
+              : response,
+          ),
+        );
         const compactionUsage = { input: 90_000, output: 2_000, cost: { total: 0.4 } };
         const forkFake = yield* makeFakePiWithResponses((request, response) =>
           Effect.succeed(
@@ -5243,6 +5254,7 @@ describe("PiAdapterV2", () => {
           runtimePolicy,
         });
         fake.queueState({ sessionFile, model, thinkingLevel: "medium" });
+        fake.queueState({ sessionFile, model });
         const off = yield* plain.prepareCompaction!({
           providerThread,
           modelSelection: modelSelection("default"),
@@ -5277,6 +5289,7 @@ describe("PiAdapterV2", () => {
           JSON.parse(Buffer.from(handed[0]!.split(" ")[1]!, "base64").toString("utf8")),
           {
             sessionFile,
+            model: "openai/model-a",
             leafId: "a1",
             summary: "Earlier work",
             firstKeptEntryId: "a1",
@@ -5328,6 +5341,12 @@ describe("PiAdapterV2", () => {
         );
         assert.equal(yield* runtime.compactionThreshold!(sessionFile), 200_000 - 16_384);
         assert.isUndefined(yield* runtime.compactionThreshold!(`${dir}/other.jsonl`));
+        // The extension reports its compaction point only once T3 asks, before each turn.
+        assert.isTrue(
+          fake
+            .allRequests()
+            .some((request) => request["message"] === `/${PI_T3_COMPACTION_POINT_COMMAND}`),
+        );
 
         // A model an extension registers: the copy runs without extensions, so it is tried once.
         yield* reportPoint({ model: "extension/model-x", tokens: 32_000 - 16_384 });
@@ -5352,6 +5371,56 @@ describe("PiAdapterV2", () => {
         yield* reportPoint({ model: "openai/model-a", tokens: 200_000 - 16_384 });
         yield* reportUsage(13_000);
         assert.equal(yield* runtime.compactionThreshold!(sessionFile), 200_000 - 16_384);
+
+        // A native /model while the copy compacted: its summary never reaches the live Pi.
+        const handOffs = () =>
+          fake
+            .allRequests()
+            .filter((request) =>
+              String(request["message"]).startsWith(`/${PI_T3_PREPARED_COMPACTION_COMMAND} `),
+            ).length;
+        const handedBefore = handOffs();
+        fake.queueState({ sessionFile, model });
+        fake.queueState({ sessionFile, model: { ...model, id: "model-b" } });
+        const moved = yield* runtime.prepareCompaction!({
+          providerThread,
+          modelSelection: modelSelection("default"),
+        }).pipe(Effect.flip);
+        assert.deepInclude(moved, {
+          detail: "Pi changed session or model while the copy compacted",
+        });
+        assert.equal(handOffs(), handedBefore);
+
+        // A hand-off that does not finish clears whatever the live Pi may already hold.
+        rejectHandOff = true;
+        fake.queueState({ sessionFile, model });
+        fake.queueState({ sessionFile, model });
+        yield* runtime.prepareCompaction!({
+          providerThread,
+          modelSelection: modelSelection("default"),
+        }).pipe(Effect.flip);
+        assert.equal(
+          fake.allRequests().at(-1)?.["message"],
+          `/${PI_T3_PREPARED_COMPACTION_COMMAND}`,
+        );
+
+        // Mid-compaction the summary may still be unread, so a clear waits for compaction_end.
+        yield* fake.emit({ type: "compaction_start", reason: "threshold" });
+        yield* takeEvent(
+          (event) => event.type === "turn_item.updated" && event.turnItem.type === "compaction",
+        );
+        const sentBefore = fake.allRequests().length;
+        yield* runtime.discardPreparedCompaction!(prepared);
+        assert.equal(fake.allRequests().length, sentBefore);
+        yield* fake.emit({ type: "compaction_end", reason: "threshold", aborted: true });
+        while (true) {
+          const sent = yield* fake.takeRequest("prompt");
+          if (
+            sent["message"] === `/${PI_T3_PREPARED_COMPACTION_COMMAND}` &&
+            fake.allRequests().indexOf(sent) >= sentBefore
+          )
+            break;
+        }
         yield* Ref.set(enabled, false);
         assert.isUndefined(yield* runtime.compactionThreshold!(sessionFile));
       }).pipe(Effect.scoped, Effect.provide(layerTest)),

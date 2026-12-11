@@ -8,6 +8,7 @@ import { assert, describe, it } from "@effect/vitest";
 import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t3tools/provider-core/server/runtimeInstructions";
 
 import {
+  PI_T3_COMPACTION_POINT_COMMAND,
   PI_T3_COMPACTION_POINT_STATUS,
   PI_T3_MCP_EXTENSION_SOURCE,
   PI_T3_PREPARED_COMPACTION_COMMAND,
@@ -751,15 +752,18 @@ describe("Pi background compaction", () => {
   it("reports where Pi compacts for the current model", async () => {
     const big = { provider: "openai", id: "big", contextWindow: 500_000 };
     const reported = async (settings: Record<string, unknown> | undefined) => {
-      const { handlers } = await load(settings);
+      const { handlers, commands } = await load(settings);
       const statuses: Array<[string, string | undefined]> = [];
-      handlers.get("agent_start")!(
-        {},
-        {
-          model: big,
-          ui: { setStatus: (key: string, text?: string) => statuses.push([key, text]) },
-        },
-      );
+      const ctx = {
+        model: big,
+        ui: { setStatus: (key: string, text?: string) => statuses.push([key, text]) },
+      };
+      // Silent until T3 asks, so a session with background compaction off sees nothing new.
+      handlers.get("agent_start")!({}, ctx);
+      assert.deepEqual(statuses, []);
+      await (
+        commands.get(PI_T3_COMPACTION_POINT_COMMAND) as (args: string, ctx: unknown) => unknown
+      )("", ctx);
       // A native /model or an extension switching models mid-session moves the point.
       handlers.get("model_select")!(
         { model: { provider: "openai", id: "small", contextWindow: 32_000 } },
@@ -797,6 +801,7 @@ describe("Pi background compaction", () => {
     const { handlers, commands } = await load({});
     const prepared = {
       sessionFile: "/s/live.jsonl",
+      model: "openai/big",
       leafId: "e3",
       summary: "Earlier work",
       firstKeptEntryId: "e2",
@@ -817,6 +822,7 @@ describe("Pi background compaction", () => {
         customInstructions?: string;
         sessionFile?: string;
         tokensBefore?: number;
+        modelId?: string;
       } = {},
     ) =>
       handlers.get("session_before_compact")!(
@@ -831,7 +837,7 @@ describe("Pi background compaction", () => {
           reason: "threshold",
         },
         {
-          model: { contextWindow: 200_000 },
+          model: { provider: "openai", id: overrides.modelId ?? "big", contextWindow: 200_000 },
           sessionManager: { getSessionFile: () => overrides.sessionFile ?? prepared.sessionFile },
         },
       );
@@ -843,6 +849,7 @@ describe("Pi background compaction", () => {
       { branchEntries: [entry("e1"), entry("e2"), entry("e5")] },
       { branchEntries: [...branch, entry("c1", "compaction")] },
       { customInstructions: "Focus on tests" },
+      { modelId: "small" },
       // 20k after the copy's compaction plus 170k since its cut does not fit under 183,616.
       { tokensBefore: 270_000 },
     ]) {
@@ -862,6 +869,13 @@ describe("Pi background compaction", () => {
     assert.isUndefined(compact());
     await hand(prepared);
     await hand();
+    assert.isUndefined(compact());
+    // A native /model drops it; switching back does not bring it back.
+    await hand(prepared);
+    handlers.get("model_select")!(
+      { model: { provider: "openai", id: "small", contextWindow: 32_000 } },
+      { ui: { setStatus: () => undefined } },
+    );
     assert.isUndefined(compact());
   });
 });
