@@ -3,6 +3,7 @@ import * as Schema from "effect/Schema";
 export const DeviceExpect = Schema.Struct({
   briefs: Schema.optional(Schema.Number),
   recording: Schema.optional(Schema.String),
+  input: Schema.optional(Schema.Boolean),
   screenshot: Schema.optional(Schema.String),
   artifact: Schema.optional(Schema.String),
   noRawUi: Schema.optional(Schema.Boolean),
@@ -884,13 +885,36 @@ export function gradeDevice(expect: typeof DeviceExpect.Type | undefined, run: D
   };
   const screenshotPath = (action: (typeof allActions)[number]) =>
     flagValue(action.words, "--out") ?? action.args[1];
+  const isInputAction = (action: (typeof allActions)[number]) => {
+    const [command, ...rest] = action.args;
+    if (!action.managed || !action.bound || rest.length === 0) return false;
+    if (command === "press" || command === "click") return true;
+    return command === "find" && !rest.includes("exists");
+  };
+  const successfulInputs = ([call, actions]: (typeof shell)[number]) =>
+    call.failed === false && !AGENT_DEVICE_ERROR.test(call.output ?? "")
+      ? actions.filter(
+          (action) =>
+            isInputAction(action) && action.executed && action.unmasked && !action.sequenced,
+        )
+      : [];
   const successfulScreenshots = ([call, actions]: (typeof shell)[number]) => {
-    const captures = actions.filter((a) => a.managed && a.bound && a.args[0] === "screenshot");
+    const allCaptures = actions.filter((a) => (a.managed || a.raw) && a.args[0] === "screenshot");
+    const captures = allCaptures.filter((a) => a.managed && a.bound);
     if (
       call.failed !== false ||
       AGENT_DEVICE_ERROR.test(call.output ?? "") ||
-      captures.length !== 1 ||
+      captures.length === 0 ||
       /"(?:width|height)"\s*:\s*0\b/.test(call.output ?? "")
+    )
+      return [];
+    const targets = allCaptures.map(screenshotPath);
+    if (
+      allCaptures.length > 1 &&
+      (!targets.every(
+        (target): target is string => typeof target === "string" && target.length > 0,
+      ) ||
+        new Set(targets).size !== targets.length)
     )
       return [];
     const paths = (call.output ?? "").split("\n").flatMap((line) => {
@@ -915,18 +939,27 @@ export function gradeDevice(expect: typeof DeviceExpect.Type | undefined, run: D
       } catch {}
       return [];
     });
+    const matchesPath = (target: string | undefined, path: string) =>
+      target !== undefined &&
+      (path === target || (target.startsWith("$/") && path.endsWith(target.slice(1))));
     return captures.filter((a) => {
       const target = screenshotPath(a);
+      if (!a.unmasked || (allCaptures.length > 1 && !a.executed)) return false;
       return (
-        a.unmasked &&
-        ((paths.length === 0 && a.executed && !a.sequenced) ||
-          paths.some(
-            (path) =>
-              path === target || (target?.startsWith("$/") && path.endsWith(target.slice(1))),
-          ))
+        (paths.length === 0 && a.executed && !a.sequenced) ||
+        paths.some(
+          (path) =>
+            matchesPath(target, path) &&
+            allCaptures.filter((other) => matchesPath(screenshotPath(other), path)).length === 1,
+        )
       );
     });
   };
+  if (expect.input)
+    add(
+      "device bound input",
+      shell.some((entry) => successfulInputs(entry).length > 0),
+    );
   if (expect.screenshot !== undefined)
     add(
       `device screenshot ${expect.screenshot}`,
