@@ -15042,6 +15042,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           );
           live.selection = selection;
           autoCompactThresholds.delete(live.nativeThreadId);
+          // The running turn reads the new model's point on its next usage.
+          const turn = yield* Ref.get(activeTurn);
+          if (turn !== null) autoCompactThresholdReads.delete(turn);
         });
         const applySelectionLive = (
           live: ClaudeLiveQueryContext,
@@ -16836,7 +16839,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             const compaction = yield* compactCopy(live, threadId, forked.sessionId).pipe(
               Effect.timeout(CLAUDE_BACKGROUND_COMPACTION_TIMEOUT),
               Effect.onExit((exit) =>
-                Exit.isSuccess(exit) && exit.value.compacted
+                Exit.isSuccess(exit) &&
+                exit.value.compacted &&
+                exit.value.afterTokenCount !== undefined
                   ? Effect.void
                   : discardPreparedCompaction(prepared),
               ),
@@ -16844,9 +16849,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             if (!compaction.compacted) {
               return yield* backgroundCompactionError("Claude did not compact the copy");
             }
-            return compaction.afterTokenCount === undefined
-              ? prepared
-              : { ...prepared, afterTokenCount: compaction.afterTokenCount };
+            // Without its size the copy cannot be shown to fit once the tail is added.
+            if (compaction.afterTokenCount === undefined) {
+              return yield* backgroundCompactionError("Claude did not report the copy's size");
+            }
+            return { ...prepared, afterTokenCount: compaction.afterTokenCount };
           },
           (effect) =>
             effect.pipe(
