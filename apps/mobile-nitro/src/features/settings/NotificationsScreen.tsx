@@ -160,7 +160,8 @@ export function NotificationsScreen() {
   const onOnlyWhenNeededChange = async (notificationsOnlyWhenNeeded: boolean) => {
     setSavingOnlyWhenNeeded(true);
     try {
-      await savePreferences({ notificationsOnlyWhenNeeded });
+      // The switch reads memory, so the relay follows it even if the file write fails.
+      await savePreferences({ notificationsOnlyWhenNeeded }).catch(() => undefined);
       await refreshPushRegistration();
     } finally {
       setSavingOnlyWhenNeeded(false);
