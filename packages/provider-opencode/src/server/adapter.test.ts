@@ -29,6 +29,7 @@ import * as Effect from "effect/Effect";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
+import * as Ref from "effect/Ref";
 import * as Exit from "effect/Exit";
 import * as Queue from "effect/Queue";
 import * as Layer from "effect/Layer";
@@ -224,7 +225,7 @@ const makeOpenCodeRuntimeHarness = Effect.fn("makeOpenCodeRuntimeHarness")(funct
     readonly options?: ReadonlyArray<ProviderOptionSelection>;
     readonly interactionMode?: ProviderAdapter.ProviderAdapterV2RuntimePolicy["interactionMode"];
     readonly attachments?: ProviderAdapter.ProviderAdapterV2TurnInput["message"]["attachments"];
-    readonly backgroundCompaction?: boolean;
+    readonly backgroundCompaction?: boolean | Effect.Effect<boolean>;
   } = {},
 ) {
   const instanceId = ProviderInstanceId.make(`opencode-${suffix}`);
@@ -266,7 +267,9 @@ const makeOpenCodeRuntimeHarness = Effect.fn("makeOpenCodeRuntimeHarness")(funct
     providerSessionId: ProviderSessionId.make(`session-opencode-${suffix}`),
     modelSelection,
     runtimePolicy: policy,
-    backgroundCompaction: Effect.succeed(turnSettings.backgroundCompaction ?? false),
+    backgroundCompaction: Effect.isEffect(turnSettings.backgroundCompaction)
+      ? turnSettings.backgroundCompaction
+      : Effect.succeed(turnSettings.backgroundCompaction ?? false),
   });
   const providerThread = yield* runtime.ensureThread({
     threadId,
@@ -396,7 +399,7 @@ const makeBackgroundCompactionHarness = Effect.fn("makeBackgroundCompactionHarne
     readonly sourceRevert?: boolean;
     readonly onSummarize?: () => ReadonlyArray<unknown>;
     readonly onPrompt?: (events: ReturnType<typeof asyncEventStream>) => Promise<unknown>;
-    readonly limit?: { readonly context: number; readonly output: number };
+    readonly limit?: { readonly context: number; readonly output: number } | null;
   },
 ) {
   const sourceId = `bg-${suffix}`;
@@ -425,7 +428,14 @@ const makeBackgroundCompactionHarness = Effect.fn("makeBackgroundCompactionHarne
             all: [
               {
                 id: NATIVE_MODEL.providerID,
-                models: { [NATIVE_MODEL.modelID]: { limit: fixture.limit } },
+                models: {
+                  [NATIVE_MODEL.modelID]: {
+                    limit:
+                      fixture.limit === null
+                        ? undefined
+                        : (fixture.limit ?? { context: 200_000, output: 32_000 }),
+                  },
+                },
               },
             ],
           },
@@ -1203,6 +1213,102 @@ describe("OpenCodeAdapterV2", () => {
           assert.equal(completed?.providerTurn.tokenUsage?.maxTokens, 200_000);
         }
       }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, McpProviderSessions.layer))),
+  );
+
+  it.effect("stores no running usage once background compaction is off at the turn's end", () =>
+    Effect.gen(function* () {
+      const nativeEvents = asyncEventStream();
+      let promptId = "";
+      const enabled = yield* Ref.make(true);
+      const harness = yield* makeOpenCodeRuntimeHarness(
+        "usage-running",
+        "root",
+        {
+          event: { subscribe: async () => ({ stream: nativeEvents.stream }) },
+          provider: {
+            list: async () => ({
+              data: {
+                all: [
+                  {
+                    id: "anthropic",
+                    models: { "claude-sonnet": { limit: { context: 200_000, output: 8_000 } } },
+                  },
+                ],
+              },
+            }),
+          },
+          session: {
+            create: async () => ({ data: { id: "root", time: { created: 1, updated: 1 } } }),
+            promptAsync: async (input: { messageID: string }) => {
+              promptId = input.messageID;
+              return { data: true };
+            },
+            abort: async () => ({ data: true }),
+            children: async () => ({ data: [] }),
+          },
+        },
+        {},
+        { backgroundCompaction: Ref.get(enabled) },
+      );
+      yield* harness.startTurn();
+      const received = yield* harness.events.pipe(
+        Stream.takeUntil((event) => event.type === "turn.terminal"),
+        Stream.runCollect,
+        Effect.forkScoped,
+      );
+      const push = (event: unknown) => Effect.promise(() => nativeEvents.push(event));
+      yield* push({
+        type: "message.updated",
+        properties: {
+          sessionID: "root",
+          info: { id: promptId, role: "user", time: { created: 1 } },
+        },
+      });
+      yield* push({
+        type: "message.updated",
+        properties: {
+          sessionID: "root",
+          info: { id: "assistant", role: "assistant", time: { created: 1 }, parentID: promptId },
+        },
+      });
+      yield* push({
+        type: "message.part.updated",
+        properties: {
+          part: {
+            type: "step-finish",
+            id: "one",
+            sessionID: "root",
+            messageID: "assistant",
+            reason: "stop",
+            cost: 0.01,
+            tokens: { input: 150_000, output: 5, reasoning: 0, cache: { read: 0, write: 0 } },
+          },
+        },
+      });
+      // OpenCode compacts mid-turn, then the setting is turned off before the turn ends.
+      yield* push({ type: "session.compacted", properties: { sessionID: "root" } });
+      yield* Ref.set(enabled, false);
+      yield* push({
+        type: "session.status",
+        properties: { sessionID: "root", status: { type: "busy" } },
+      });
+      yield* push({
+        type: "session.status",
+        properties: { sessionID: "root", status: { type: "idle" } },
+      });
+      const events = yield* Fiber.join(received);
+      assert.isTrue(
+        events.some(
+          (event) =>
+            event.type === "provider_turn.updated" &&
+            event.providerTurn.status === "running" &&
+            event.providerTurn.tokenUsage !== undefined,
+        ),
+      );
+      const completed = events.findLast((event) => event.type === "provider_turn.updated");
+      assert.equal(completed?.providerTurn.status, "completed");
+      assert.isUndefined(completed?.providerTurn.tokenUsage);
+    }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, McpProviderSessions.layer))),
   );
 
   // OpenCode 1.18.18 reports a context overflow as session.error, then auto-compacts and continues.
@@ -3805,6 +3911,7 @@ describe("OpenCodeAdapterV2", () => {
       "the copy's kept turns leave no room",
       { copy: compactedCopy("copy", 4, 0), limit: { context: 40, output: 10 } },
     ],
+    ["OpenCode cannot say where it compacts", { limit: null }],
   ] as const)("keeps the source when %s", ([, override]) =>
     Effect.gen(function* () {
       const harness = yield* makeBackgroundCompactionHarness("stale", {
