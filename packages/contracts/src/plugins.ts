@@ -80,6 +80,8 @@ export const PluginSummary = Schema.Struct({
   settingsSchema: Schema.Record(Schema.String, PluginSettingField),
   /** Current values, defaults filled in. */
   settings: Schema.Record(Schema.String, PluginSettingValue),
+  /** Installed from a git repository, so `plugins.pull` can update it. */
+  git: Schema.optional(Schema.Boolean),
 });
 export type PluginSummary = typeof PluginSummary.Type;
 
@@ -118,6 +120,17 @@ export const PluginsUpdateSettingsInput = Schema.Struct({
 export type PluginsUpdateSettingsInput = typeof PluginsUpdateSettingsInput.Type;
 export const PluginsUpdateSettingsResult = Schema.Struct({ plugin: PluginSummary });
 export type PluginsUpdateSettingsResult = typeof PluginsUpdateSettingsResult.Type;
+
+export const PluginsInstallInput = Schema.Struct({
+  /** A git URL (https, ssh or `git@host:path`) or an absolute folder path on the server. */
+  source: TrimmedNonEmptyString.check(Schema.isMaxLength(2048)),
+});
+export type PluginsInstallInput = typeof PluginsInstallInput.Type;
+export const PluginsPluginResult = Schema.Struct({ plugin: PluginSummary });
+export type PluginsPluginResult = typeof PluginsPluginResult.Type;
+
+export const PluginsIdInput = Schema.Struct({ id: PluginId });
+export type PluginsIdInput = typeof PluginsIdInput.Type;
 
 export class PluginError extends Schema.TaggedError<PluginError>()("PluginError", {
   pluginId: Schema.String,

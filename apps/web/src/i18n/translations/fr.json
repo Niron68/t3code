@@ -23430,11 +23430,9 @@
   "12f3d38a8b4605a8": "Impossible d’enregistrer ce réglage",
   "60b330d6c0b5f65c": "Plugins",
   "c1e6e5de235e1e3b": "Actualiser les plugins",
-  "c44966e510640f5c": "Cet appareil n’a pas de serveur T3 Code local.",
   "d463a2003eccf648": "Impossible de lister les plugins",
   "3cb57d1a946c5697": "Chargement des plugins…",
   "b103f7da35397008": "Aucun plugin installé",
-  "38347ce8d55a6b5e": "Ajoutez un dossier contenant un t3-plugin.json dans ~/.t3/plugins sur cette machine, puis actualisez.",
   "8604c09b7f8c387c": ["serveur : ", ["status"]],
   "8c38207bede4dd3b": "pas de code d’interface",
   "50877fff3da9b809": ["interface ", ["hash"]],
@@ -23476,5 +23474,15 @@
     "."
   ],
   "6b1da89bf7daab6e": "Mettre à jour",
-  "6cbff1e5d6379c5e": "Mise à jour auto"
+  "6cbff1e5d6379c5e": "Mise à jour auto",
+  "67be95b88cfc98db": "Connectez-vous à un serveur T3 Code pour gérer ses plugins.",
+  "b6ca21b7dc49a448": "Installez-en un ci-dessous, ou ajoutez un dossier contenant un t3-plugin.json dans ~/.t3/plugins sur le serveur, puis actualisez.",
+  "ff4427a7ebaf9fe2": "Installer un plugin",
+  "89157698c864775c": "Une URL git, ou le chemin d’un dossier sur le serveur. Son code serveur commence à s’exécuter dès son installation.",
+  "180a160f89d51b43": "Source",
+  "6ee5610e85c3fb4d": "URL git ou chemin de dossier",
+  "2ffacbedd2e43ff2": ["Désinstaller ", ["name"]],
+  "2e424bf0d0b332e1": "Pull",
+  "533666d342339957": "Confirmer la désinstallation",
+  "cc0e82d6578ff61e": "Désinstaller"
 }

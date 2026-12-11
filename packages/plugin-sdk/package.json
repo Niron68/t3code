@@ -1,0 +1,21 @@
+{
+  "name": "@t3tools/plugin-sdk",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./web": {
+      "types": "./src/web.ts",
+      "import": "./src/web.ts"
+    },
+    "./server": {
+      "types": "./src/server.ts",
+      "import": "./src/server.ts"
+    }
+  },
+  "scripts": {
+    "typecheck": "effect-tsgo tsrs --noEmit"
+  },
+  "devDependencies": {
+    "@types/react": "catalog:"
+  }
+}

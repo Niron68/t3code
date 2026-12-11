@@ -23164,11 +23164,9 @@
   "12f3d38a8b4605a8": "Kunde inte spara inställningen",
   "60b330d6c0b5f65c": "Tillägg",
   "c1e6e5de235e1e3b": "Uppdatera tillägg",
-  "c44966e510640f5c": "Den här enheten har ingen lokal T3 Code-server.",
   "d463a2003eccf648": "Kunde inte lista tillägg",
   "3cb57d1a946c5697": "Läser in tillägg…",
   "b103f7da35397008": "Inga tillägg installerade",
-  "38347ce8d55a6b5e": "Lägg en mapp med en t3-plugin.json i ~/.t3/plugins på den här datorn och uppdatera sedan.",
   "8604c09b7f8c387c": ["server: ", ["status"]],
   "8c38207bede4dd3b": "ingen gränssnittskod",
   "50877fff3da9b809": ["gränssnitt ", ["hash"]],
@@ -23210,5 +23208,15 @@
     "."
   ],
   "6b1da89bf7daab6e": "Uppdatera",
-  "6cbff1e5d6379c5e": "Uppdatera automatiskt"
+  "6cbff1e5d6379c5e": "Uppdatera automatiskt",
+  "67be95b88cfc98db": "Anslut till en T3 Code-server för att hantera dess tillägg.",
+  "b6ca21b7dc49a448": "Installera ett nedan, eller lägg en mapp med en t3-plugin.json i ~/.t3/plugins på servern och uppdatera sedan.",
+  "ff4427a7ebaf9fe2": "Installera ett tillägg",
+  "89157698c864775c": "En git-URL eller en mappsökväg på servern. Dess serverkod börjar köras så fort det installeras.",
+  "180a160f89d51b43": "Källa",
+  "6ee5610e85c3fb4d": "Git-URL eller mappsökväg",
+  "2ffacbedd2e43ff2": ["Avinstallera ", ["name"]],
+  "2e424bf0d0b332e1": "Pull",
+  "533666d342339957": "Bekräfta avinstallation",
+  "cc0e82d6578ff61e": "Avinstallera"
 }

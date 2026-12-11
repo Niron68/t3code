@@ -4064,6 +4064,10 @@ export const layerWsRpc = (
         [WS_METHODS.pluginsGetWebBundle]: (input) => pluginHost.getWebBundle(input.id),
         [WS_METHODS.pluginsCall]: (input) => pluginHost.call(input),
         [WS_METHODS.pluginsUpdateSettings]: (input) => pluginHost.updateSettings(input),
+        [WS_METHODS.pluginsInstall]: (input) => pluginHost.install(input.source),
+        [WS_METHODS.pluginsUninstall]: (input) =>
+          pluginHost.uninstall(input.id).pipe(Effect.as({})),
+        [WS_METHODS.pluginsPull]: (input) => pluginHost.pull(input.id),
         // The one place an approval is recorded: a person's client session, behind the scope.
         [WS_METHODS.workspaceApproveLayoutCommands]: (input) =>
           Effect.forEach(

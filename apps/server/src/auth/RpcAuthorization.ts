@@ -211,6 +211,10 @@ export const RPC_REQUIRED_SCOPES = {
   // Plugin server code is trusted like a workflow and may act on anything the server can.
   [WS_METHODS.pluginsCall]: AuthOrchestrationOperateScope,
   [WS_METHODS.pluginsUpdateSettings]: AuthSettingsWriteScope,
+  // Installing a plugin runs its code on this server, which is shell access.
+  [WS_METHODS.pluginsInstall]: AuthTerminalOperateScope,
+  [WS_METHODS.pluginsUninstall]: AuthTerminalOperateScope,
+  [WS_METHODS.pluginsPull]: AuthTerminalOperateScope,
   [WS_METHODS.workspaceScanFolders]: AuthFilesystemReadScope,
   [WS_METHODS.workspaceTaskFolder]: AuthFilesystemReadScope,
   [WS_METHODS.filesystemGetMetadata]: AuthFilesystemReadScope,

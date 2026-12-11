@@ -1,11 +1,18 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { PluginSummary } from "@t3tools/contracts";
+import type { EnvironmentId, PluginSummary } from "@t3tools/contracts";
 import { T, useGT, Var } from "gt-react";
 import { RefreshCwIcon, RotateCcwIcon } from "lucide-react";
 import { Fragment, useState, useSyncExternalStore } from "react";
 
 import { activePluginsStore } from "../../plugins/registry";
-import { pluginsGetWebBundle, pluginsListQuery, requestPluginRpc } from "../../plugins/rpc";
+import {
+  pluginsGetWebBundle,
+  pluginsInstall,
+  pluginsListQuery,
+  pluginsPull,
+  pluginsUninstall,
+  requestPluginRpc,
+} from "../../plugins/rpc";
 import {
   deleteStoredPlugin,
   type StoredPlugin,
@@ -13,9 +20,12 @@ import {
   storedPluginsStore,
   writeStoredPlugin,
 } from "../../plugins/storage";
+import { useEnvironments } from "../../state/environments";
 import { localEnvironmentIdAtom } from "../../state/primaryEnvironment";
 import { useEnvironmentQuery } from "../../state/query";
 import { Button } from "../ui/button";
+import { Input } from "../ui/input";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
 import { PluginSettingsForm } from "./PluginSettingsForm";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
@@ -51,7 +61,12 @@ async function storeBundle(
 
 export function PluginsSettingsPanel() {
   const gt = useGT();
-  const environmentId = useAtomValue(localEnvironmentIdAtom);
+  const localEnvironmentId = useAtomValue(localEnvironmentIdAtom);
+  const { environments } = useEnvironments();
+  const [pickedEnvironmentId, setPickedEnvironmentId] = useState<EnvironmentId | null>(null);
+  const environmentId: EnvironmentId | null =
+    pickedEnvironmentId ?? localEnvironmentId ?? environments[0]?.environmentId ?? null;
+  const [installSource, setInstallSource] = useState("");
   const query = useEnvironmentQuery(
     environmentId === null ? null : pluginsListQuery({ environmentId, input: {} }),
   );
@@ -92,6 +107,27 @@ export function PluginsSettingsPanel() {
         }
         headerAction={
           <div className="flex items-center gap-1.5">
+            {environments.length > 1 ? (
+              <Select
+                value={environmentId ?? ""}
+                onValueChange={(value) => {
+                  if (typeof value === "string") setPickedEnvironmentId(value as EnvironmentId);
+                }}
+              >
+                <SelectTrigger aria-label={gt`Environment`} className="w-44" size="sm">
+                  <SelectValue>
+                    {environments.find((entry) => entry.environmentId === environmentId)?.label}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectPopup>
+                  {environments.map((entry) => (
+                    <SelectItem key={entry.environmentId} value={entry.environmentId}>
+                      {entry.label}
+                    </SelectItem>
+                  ))}
+                </SelectPopup>
+              </Select>
+            ) : null}
             {reloadNeeded ? (
               <Button size="xs" onClick={() => window.location.reload()}>
                 <RotateCcwIcon />
@@ -110,7 +146,7 @@ export function PluginsSettingsPanel() {
         }
       >
         {environmentId === null ? (
-          <SettingsRow title={gt`This device has no local T3 Code server.`} />
+          <SettingsRow title={gt`Connect to a T3 Code server to manage its plugins.`} />
         ) : query.data === null && query.error !== null ? (
           <SettingsRow title={gt`Could not list plugins`} description={query.error} />
         ) : query.data === null ? (
@@ -118,7 +154,7 @@ export function PluginsSettingsPanel() {
         ) : plugins.length === 0 ? (
           <SettingsRow
             title={gt`No plugins installed`}
-            description={gt`Add a folder with a t3-plugin.json to ~/.t3/plugins on this machine, then refresh.`}
+            description={gt`Install one below, or add a folder with a t3-plugin.json to ~/.t3/plugins on the server, then refresh.`}
           />
         ) : (
           plugins.map((plugin) => {
@@ -171,55 +207,74 @@ export function PluginsSettingsPanel() {
                     </span>
                   }
                   control={
-                    plugin.webHash === null ? undefined : (
-                      <div className="flex items-center gap-2">
-                        {outdated ? (
-                          <Button
-                            size="xs"
-                            variant="outline"
+                    <div className="flex items-center gap-2">
+                      <PluginFolderActions
+                        plugin={plugin}
+                        disabled={busy !== null}
+                        onPull={() =>
+                          void run(key, async () => {
+                            await requestPluginRpc(pluginsPull, environmentId, { id: plugin.id });
+                          })
+                        }
+                        onUninstall={() =>
+                          void run(key, async () => {
+                            await requestPluginRpc(pluginsUninstall, environmentId, {
+                              id: plugin.id,
+                            });
+                            if (entry) await deleteStoredPlugin(key);
+                          })
+                        }
+                      />
+                      {plugin.webHash === null ? null : (
+                        <>
+                          {outdated ? (
+                            <Button
+                              size="xs"
+                              variant="outline"
+                              disabled={busy !== null}
+                              onClick={() =>
+                                void run(key, () =>
+                                  storeBundle(environmentId, plugin, {
+                                    enabled,
+                                    autoUpdate: entry?.autoUpdate ?? false,
+                                  }),
+                                )
+                              }
+                            >
+                              <T>Update</T>
+                            </Button>
+                          ) : null}
+                          {enabled && entry ? (
+                            <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                              <Switch
+                                size="sm"
+                                checked={entry.autoUpdate}
+                                disabled={busy !== null}
+                                onCheckedChange={(autoUpdate) =>
+                                  void run(key, () => writeStoredPlugin({ ...entry, autoUpdate }))
+                                }
+                              />
+                              <T>Auto-update</T>
+                            </label>
+                          ) : null}
+                          <Switch
+                            aria-label={gt`Enable ${{ name: plugin.name }} in this window`}
+                            checked={enabled}
                             disabled={busy !== null}
-                            onClick={() =>
+                            onCheckedChange={(next) =>
                               void run(key, () =>
-                                storeBundle(environmentId, plugin, {
-                                  enabled,
-                                  autoUpdate: entry?.autoUpdate ?? false,
-                                }),
+                                next
+                                  ? storeBundle(environmentId, plugin, {
+                                      enabled: true,
+                                      autoUpdate: entry?.autoUpdate ?? false,
+                                    })
+                                  : deleteStoredPlugin(key),
                               )
                             }
-                          >
-                            <T>Update</T>
-                          </Button>
-                        ) : null}
-                        {enabled && entry ? (
-                          <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                            <Switch
-                              size="sm"
-                              checked={entry.autoUpdate}
-                              disabled={busy !== null}
-                              onCheckedChange={(autoUpdate) =>
-                                void run(key, () => writeStoredPlugin({ ...entry, autoUpdate }))
-                              }
-                            />
-                            <T>Auto-update</T>
-                          </label>
-                        ) : null}
-                        <Switch
-                          aria-label={gt`Enable ${{ name: plugin.name }} in this window`}
-                          checked={enabled}
-                          disabled={busy !== null}
-                          onCheckedChange={(next) =>
-                            void run(key, () =>
-                              next
-                                ? storeBundle(environmentId, plugin, {
-                                    enabled: true,
-                                    autoUpdate: entry?.autoUpdate ?? false,
-                                  })
-                                : deleteStoredPlugin(key),
-                            )
-                          }
-                        />
-                      </div>
-                    )
+                          />
+                        </>
+                      )}
+                    </div>
                   }
                 />
                 <PluginSettingsForm
@@ -235,6 +290,47 @@ export function PluginsSettingsPanel() {
           <SettingsRow title={gt`That did not work`} description={actionError} />
         ) : null}
       </SettingsSection>
+
+      {environmentId === null ? null : (
+        <SettingsSection
+          title={gt`Install a plugin`}
+          description={gt`A git URL, or a folder path on the server. Its server code starts running as soon as it is installed.`}
+        >
+          <SettingsRow
+            title={gt`Source`}
+            control={
+              <form
+                className="flex items-center gap-2"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  const source = installSource.trim();
+                  if (source === "") return;
+                  void run("install", async () => {
+                    await requestPluginRpc(pluginsInstall, environmentId, { source });
+                    setInstallSource("");
+                  });
+                }}
+              >
+                <Input
+                  aria-label={gt`Git URL or folder path`}
+                  className="w-80"
+                  size="sm"
+                  placeholder="https://github.com/you/my-plugin.git"
+                  value={installSource}
+                  onChange={(event) => setInstallSource(event.currentTarget.value)}
+                />
+                <Button
+                  size="xs"
+                  type="submit"
+                  disabled={busy !== null || installSource.trim() === ""}
+                >
+                  {busy === "install" ? gt`Installing…` : gt`Install`}
+                </Button>
+              </form>
+            }
+          />
+        </SettingsSection>
+      )}
 
       {orphaned.length > 0 ? (
         <SettingsSection
@@ -261,5 +357,43 @@ export function PluginsSettingsPanel() {
         </SettingsSection>
       ) : null}
     </SettingsPageContainer>
+  );
+}
+
+function PluginFolderActions({
+  plugin,
+  disabled,
+  onPull,
+  onUninstall,
+}: {
+  readonly plugin: PluginSummary;
+  readonly disabled: boolean;
+  readonly onPull: () => void;
+  readonly onUninstall: () => void;
+}) {
+  const gt = useGT();
+  const [confirming, setConfirming] = useState(false);
+  return (
+    <>
+      {plugin.git ? (
+        <Button size="xs" variant="ghost" disabled={disabled} onClick={onPull}>
+          <T>Pull</T>
+        </Button>
+      ) : null}
+      <Button
+        size="xs"
+        variant={confirming ? "destructive-outline" : "ghost-destructive"}
+        disabled={disabled}
+        aria-label={gt`Uninstall ${{ name: plugin.name }}`}
+        onClick={() => {
+          if (!confirming) return setConfirming(true);
+          setConfirming(false);
+          onUninstall();
+        }}
+        onBlur={() => setConfirming(false)}
+      >
+        {confirming ? <T>Confirm uninstall</T> : <T>Uninstall</T>}
+      </Button>
+    </>
   );
 }

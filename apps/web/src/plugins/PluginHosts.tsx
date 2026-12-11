@@ -1,4 +1,3 @@
-import { useAtomValue } from "@effect/atom-react";
 import { useNavigate } from "@tanstack/react-router";
 import { msg, T } from "gt-react";
 import { PuzzleIcon } from "lucide-react";
@@ -8,7 +7,7 @@ import type { CommandPaletteActionItem } from "../components/CommandPalette.logi
 import { WorkspacePageContainer } from "../components/WorkspacePageContainer";
 import { m } from "../i18n/messages";
 import { toastManager } from "../components/ui/toast";
-import { localEnvironmentIdAtom } from "../state/primaryEnvironment";
+import { useEnvironments } from "../state/environments";
 import { PluginErrorBoundary, PluginSlot } from "./PluginSlot";
 import {
   type PluginCommand,
@@ -155,50 +154,57 @@ export function PluginPageView({
  * bundles for those set to update automatically. Both apply on the next reload.
  */
 export function PluginAutoUpdateHost() {
-  const environmentId = useAtomValue(localEnvironmentIdAtom);
+  const { environments } = useEnvironments();
+  const connected = environments
+    .filter((entry) => entry.connection.phase === "connected")
+    .map((entry) => entry.environmentId)
+    .toSorted()
+    .join(" ");
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- checks the server once per connected environment for newer bundles of auto-updating plugins
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- checks each newly connected environment once for newer bundles and settings of enabled plugins
   useEffect(() => {
-    if (environmentId === null) return;
+    if (connected === "") return;
     let cancelled = false;
-    void (async () => {
-      const enabled = (await readStoredPlugins()).filter(
-        (entry) => entry.enabled && entry.environmentId === environmentId,
-      );
-      if (enabled.length === 0) return;
-      const { plugins } = await requestPluginRpc(pluginsList, environmentId, {});
-      const updated: Array<string> = [];
-      for (const entry of enabled) {
-        const current = plugins.find((plugin) => plugin.id === entry.pluginId);
-        if (current === undefined || cancelled) continue;
-        await updateStoredSettings(entry.key, current.settings);
-        if (!entry.autoUpdate || !current.webHash || current.webHash === entry.hash) continue;
-        const bundle = await requestPluginRpc(pluginsGetWebBundle, environmentId, {
-          id: entry.pluginId,
-        });
-        await writeStoredPlugin({
-          ...entry,
-          name: current.name,
-          version: current.version,
-          hash: bundle.hash,
-          code: bundle.code,
-          settings: current.settings,
-        });
-        updated.push(current.name);
-      }
-      if (updated.length > 0 && !cancelled) {
-        toastManager.add({
-          type: "info",
-          title: m(msg("Plugins updated")),
-          description: `${updated.join(", ")}. ${m(msg("Reload the window to use the new versions."))}`,
-          actionProps: { children: m(msg("Reload")), onClick: () => window.location.reload() },
-        });
-      }
-    })().catch((error: unknown) => console.warn("[plugins] Auto-update check failed.", error));
+    for (const environmentId of connected.split(" ")) {
+      void (async () => {
+        const enabled = (await readStoredPlugins()).filter(
+          (entry) => entry.enabled && entry.environmentId === environmentId,
+        );
+        if (enabled.length === 0) return;
+        const { plugins } = await requestPluginRpc(pluginsList, environmentId, {});
+        const updated: Array<string> = [];
+        for (const entry of enabled) {
+          const current = plugins.find((plugin) => plugin.id === entry.pluginId);
+          if (current === undefined || cancelled) continue;
+          await updateStoredSettings(entry.key, current.settings);
+          if (!entry.autoUpdate || !current.webHash || current.webHash === entry.hash) continue;
+          const bundle = await requestPluginRpc(pluginsGetWebBundle, environmentId, {
+            id: entry.pluginId,
+          });
+          await writeStoredPlugin({
+            ...entry,
+            name: current.name,
+            version: current.version,
+            hash: bundle.hash,
+            code: bundle.code,
+            settings: current.settings,
+          });
+          updated.push(current.name);
+        }
+        if (updated.length > 0 && !cancelled) {
+          toastManager.add({
+            type: "info",
+            title: m(msg("Plugins updated")),
+            description: `${updated.join(", ")}. ${m(msg("Reload the window to use the new versions."))}`,
+            actionProps: { children: m(msg("Reload")), onClick: () => window.location.reload() },
+          });
+        }
+      })().catch((error: unknown) => console.warn("[plugins] Auto-update check failed.", error));
+    }
     return () => {
       cancelled = true;
     };
-  }, [environmentId]);
+  }, [connected]);
 
   return null;
 }

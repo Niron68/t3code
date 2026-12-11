@@ -2,6 +2,7 @@
 // the folder scan needs plain stat/readdir on code the person put in their T3 home.
 // @effect-diagnostics globalConsole:off globalConsoleInEffect:off - plugin code is plain
 // JavaScript with no Effect runtime; its log lines go to the server's output as they are.
+import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
@@ -19,6 +20,7 @@ import {
   type PluginSettingField,
   type PluginSettingValue,
   type PluginsListResult,
+  type PluginsPluginResult,
   type PluginSummary,
   type PluginsUpdateSettingsInput,
   type PluginsUpdateSettingsResult,
@@ -33,6 +35,8 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
+
+import type { PluginServerContext, PluginToolDefinition } from "@t3tools/plugin-sdk/server";
 
 import * as ServerConfig from "../config.ts";
 import * as MilestoneHub from "../milestones/MilestoneHub.ts";
@@ -50,16 +54,6 @@ type Handler = (input: unknown) => unknown;
 type MilestoneListener = (event: MilestoneEvent) => unknown;
 type SettingsValues = Record<string, PluginSettingValue>;
 
-/** An agent tool a plugin adds; agents reach it through `t3_plugin_tool_call`. */
-export interface PluginToolDefinition {
-  /** Lowercase letters, digits and underscores. */
-  readonly name: string;
-  readonly description: string;
-  /** JSON Schema of the input, shown to agents. */
-  readonly inputSchema?: unknown;
-  readonly handler: Handler;
-}
-
 export interface PluginToolSummary {
   readonly plugin: string;
   readonly name: string;
@@ -68,33 +62,6 @@ export interface PluginToolSummary {
 }
 
 const TOOL_NAME = /^[a-z][a-z0-9_]{0,47}$/;
-
-/** What a plugin's server module receives in `setup(ctx)`. */
-export interface PluginServerContext {
-  readonly id: string;
-  /** The plugin's own folder. */
-  readonly dir: string;
-  /** A folder the plugin may keep state in; it survives updates of the plugin. */
-  readonly dataDir: string;
-  readonly log: {
-    readonly info: (...args: ReadonlyArray<unknown>) => void;
-    readonly warn: (...args: ReadonlyArray<unknown>) => void;
-    readonly error: (...args: ReadonlyArray<unknown>) => void;
-  };
-  /** Methods the plugin's web code calls with `api.server.call(method, input)`. */
-  readonly rpc: { readonly handle: (method: string, handler: Handler) => void };
-  /** Milestones: `thread.run_settled`, `thread.needs_input`, … or `*` for all of them. */
-  readonly on: (type: MilestoneEvent["type"] | "*", listener: MilestoneListener) => void;
-  /** Runs when the plugin is unloaded: on edit, removal or server shutdown. */
-  readonly onDispose: (dispose: () => unknown) => void;
-  /** The values of the manifest's `settings` form, defaults filled in. */
-  readonly settings: {
-    readonly get: () => SettingsValues;
-    readonly onChange: (listener: (values: SettingsValues) => unknown) => void;
-  };
-  /** Tools agents can call. Call during setup. */
-  readonly tools: { readonly add: (tool: PluginToolDefinition) => void };
-}
 
 interface PluginServerModule {
   readonly setup: (ctx: PluginServerContext) => unknown;
@@ -108,6 +75,7 @@ interface LoadedPlugin {
   /** Values the person set, without defaults. */
   stored: SettingsValues;
   readonly settingsListeners: Array<(values: SettingsValues) => unknown>;
+  readonly isGit: boolean;
   readonly dispose: Effect.Effect<void>;
 }
 
@@ -121,6 +89,12 @@ export class PluginHost extends Context.Service<
       input: PluginsUpdateSettingsInput,
     ) => Effect.Effect<PluginsUpdateSettingsResult, PluginError>;
     readonly listTools: Effect.Effect<ReadonlyArray<PluginToolSummary>>;
+    /** Clones a git repository or copies a folder into the plugins folder and loads it. */
+    readonly install: (source: string) => Effect.Effect<PluginsPluginResult, PluginError>;
+    /** Removes the plugin's folder. Its settings and data folder stay. */
+    readonly uninstall: (id: string) => Effect.Effect<void, PluginError>;
+    /** `git pull --ff-only` in a plugin installed from git. */
+    readonly pull: (id: string) => Effect.Effect<PluginsPluginResult, PluginError>;
     readonly callTool: (input: {
       readonly plugin: string;
       readonly name: string;
@@ -176,6 +150,62 @@ const writeSettingsFile = async (path: string, values: SettingsValues): Promise<
   const temporary = `${path}.${process.pid}.tmp`;
   await NodeFSP.writeFile(temporary, `${JSON.stringify(values, null, 2)}\n`);
   await NodeFSP.rename(temporary, path);
+};
+
+const GIT_SOURCE = /^(?:https:\/\/|ssh:\/\/|git@[\w.-]+:)[^\s]+$/;
+const GIT_DEADLINE_MS = 120_000;
+
+const git = (args: ReadonlyArray<string>, cwd?: string): Promise<string> =>
+  new Promise((resolve, reject) => {
+    NodeChildProcess.execFile(
+      "git",
+      [...args],
+      {
+        cwd,
+        timeout: GIT_DEADLINE_MS,
+        // Never wait on a credential prompt nobody can answer.
+        env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+      },
+      (error, stdout, stderr) =>
+        error ? reject(new Error(stderr.trim() || error.message)) : resolve(stdout),
+    );
+  });
+
+/** Fetches `source` into a new folder under `root` and returns the folder and the plugin's id. */
+const fetchPlugin = async (root: string, source: string): Promise<string> => {
+  await NodeFSP.mkdir(root, { recursive: true });
+  const staging = NodePath.join(root, `.install-${NodeCrypto.randomUUID()}`);
+  try {
+    if (GIT_SOURCE.test(source)) {
+      await git(["clone", "--depth", "1", "--", source, staging]);
+    } else if (NodePath.isAbsolute(source)) {
+      await NodeFSP.cp(source, staging, {
+        recursive: true,
+        filter: (path) => !path.split(NodePath.sep).includes("node_modules"),
+      });
+    } else {
+      throw new Error("Give a git URL (https, ssh or git@host:path) or an absolute folder path.");
+    }
+    const manifest = decodeManifest(
+      await NodeFSP.readFile(NodePath.join(staging, PLUGIN_MANIFEST_FILE), "utf8").catch(() => {
+        throw new Error(`It has no ${PLUGIN_MANIFEST_FILE} at its top level.`);
+      }),
+    );
+    if (Exit.isFailure(manifest)) {
+      throw new Error(`Its ${PLUGIN_MANIFEST_FILE} is invalid: ${errorText(manifest.cause)}`);
+    }
+    const target = NodePath.join(root, manifest.value.id);
+    const taken = await NodeFSP.stat(target).then(
+      () => true,
+      () => false,
+    );
+    if (taken) throw new Error(`A plugin named "${manifest.value.id}" is already installed.`);
+    await NodeFSP.rename(staging, target);
+    return manifest.value.id;
+  } catch (error) {
+    await NodeFSP.rm(staging, { recursive: true, force: true });
+    throw error;
+  }
 };
 
 const callWithDeadline = (pluginId: string, what: string, run: () => unknown) =>
@@ -252,6 +282,7 @@ const make = Effect.gen(function* () {
       tools: new Map(),
       stored: {},
       settingsListeners: [],
+      isGit: false,
       dispose: Effect.void,
     });
 
@@ -436,6 +467,12 @@ const make = Effect.gen(function* () {
       handlers,
       tools,
       stored,
+      isGit: yield* Effect.promise(() =>
+        NodeFSP.stat(NodePath.join(dir, ".git")).then(
+          () => true,
+          () => false,
+        ),
+      ),
       settingsListeners,
       dispose: Effect.gen(function* () {
         yield* Scope.close(scope, Exit.void);
@@ -457,6 +494,7 @@ const make = Effect.gen(function* () {
   const summaryOf = (plugin: LoadedPlugin): PluginSummary => ({
     ...plugin.summary,
     settings: resolveSettings(plugin.summary.settingsSchema, plugin.stored),
+    ...(plugin.isGit ? { git: true } : {}),
   });
 
   /** Reloads every plugin when anything under the folder changed since the last load. */
@@ -494,6 +532,13 @@ const make = Effect.gen(function* () {
           : Effect.succeed(plugin);
       }),
     );
+
+  const failWith = (pluginId: string) => (cause: unknown) =>
+    new PluginError({ pluginId, message: errorText(cause) });
+  /** Reloads everything now, without waiting for the folder scan to notice. */
+  const forceRefresh = Effect.sync(() => {
+    loadedFingerprint = undefined;
+  }).pipe(Effect.andThen(refresh));
 
   yield* Effect.addFinalizer(() =>
     Effect.forEach(loaded, (plugin) => plugin.dispose, { discard: true }),
@@ -573,6 +618,41 @@ const make = Effect.gen(function* () {
             Effect.map(() => ({ plugin: summaryOf(plugin) })),
           );
         }),
+      ),
+    install: (source) =>
+      Effect.tryPromise({
+        try: () => fetchPlugin(root, source),
+        catch: failWith(source),
+      }).pipe(
+        Effect.tap(() => forceRefresh),
+        Effect.flatMap(find),
+        Effect.map((plugin) => ({ plugin: summaryOf(plugin) })),
+      ),
+    uninstall: (id) =>
+      find(id).pipe(
+        Effect.flatMap(() =>
+          Effect.tryPromise({
+            try: () => NodeFSP.rm(NodePath.join(root, id), { recursive: true, force: true }),
+            catch: failWith(id),
+          }),
+        ),
+        Effect.andThen(forceRefresh),
+      ),
+    pull: (id) =>
+      find(id).pipe(
+        Effect.flatMap((plugin) =>
+          plugin.isGit
+            ? Effect.tryPromise({
+                try: () => git(["pull", "--ff-only"], NodePath.join(root, id)),
+                catch: failWith(id),
+              })
+            : Effect.fail(
+                new PluginError({ pluginId: id, message: "It was not installed from git." }),
+              ),
+        ),
+        Effect.andThen(forceRefresh),
+        Effect.andThen(find(id)),
+        Effect.map((plugin) => ({ plugin: summaryOf(plugin) })),
       ),
     listTools: refresh.pipe(
       Effect.map(() =>

@@ -23393,11 +23393,9 @@
   "12f3d38a8b4605a8": "Diese Einstellung konnte nicht gespeichert werden",
   "60b330d6c0b5f65c": "Plugins",
   "c1e6e5de235e1e3b": "Plugins aktualisieren",
-  "c44966e510640f5c": "Dieses Gerät hat keinen lokalen T3-Code-Server.",
   "d463a2003eccf648": "Plugins konnten nicht aufgelistet werden",
   "3cb57d1a946c5697": "Plugins werden geladen…",
   "b103f7da35397008": "Keine Plugins installiert",
-  "38347ce8d55a6b5e": "Lege auf diesem Rechner einen Ordner mit einer t3-plugin.json in ~/.t3/plugins ab und aktualisiere dann.",
   "8604c09b7f8c387c": ["Server: ", ["status"]],
   "8c38207bede4dd3b": "kein Oberflächencode",
   "50877fff3da9b809": ["Oberfläche ", ["hash"]],
@@ -23439,5 +23437,15 @@
     " aktiviert."
   ],
   "6b1da89bf7daab6e": "Aktualisieren",
-  "6cbff1e5d6379c5e": "Automatisch aktualisieren"
+  "6cbff1e5d6379c5e": "Automatisch aktualisieren",
+  "67be95b88cfc98db": "Verbinde dich mit einem T3-Code-Server, um seine Plugins zu verwalten.",
+  "b6ca21b7dc49a448": "Installiere unten eines oder lege auf dem Server einen Ordner mit einer t3-plugin.json in ~/.t3/plugins ab und aktualisiere dann.",
+  "ff4427a7ebaf9fe2": "Plugin installieren",
+  "89157698c864775c": "Eine Git-URL oder ein Ordnerpfad auf dem Server. Sein Servercode läuft, sobald es installiert ist.",
+  "180a160f89d51b43": "Quelle",
+  "6ee5610e85c3fb4d": "Git-URL oder Ordnerpfad",
+  "2ffacbedd2e43ff2": [["name"], " deinstallieren"],
+  "2e424bf0d0b332e1": "Pull",
+  "533666d342339957": "Deinstallation bestätigen",
+  "cc0e82d6578ff61e": "Deinstallieren"
 }

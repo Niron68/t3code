@@ -2,13 +2,13 @@ import * as React from "react";
 import * as ReactDOM from "react-dom";
 import * as jsxRuntime from "react/jsx-runtime";
 
+import type { PluginWebApi, PluginWebDefinition, T3PluginGlobal } from "@t3tools/plugin-sdk/web";
+
 import {
-  type ComponentOverride,
   lockComponentOverrides,
   registerComponentOverride,
   renderedComponentIds,
 } from "./overrides";
-import type { PluginSlotName } from "./PluginSlot";
 import {
   addPluginCommand,
   addPluginPage,
@@ -20,90 +20,9 @@ import { readStoredPlugins, type StoredPlugin } from "./storage";
 
 const PLUGIN_WEB_API_VERSION = 1;
 
-/** What a plugin's `activate(api)` receives. */
-export interface PluginWebApi {
-  readonly id: string;
-  readonly environmentId: string;
-  readonly apiVersion: number;
-  readonly React: typeof React;
-  readonly components: {
-    /**
-     * Replace or wrap any app component by `<path under apps/web/src>#<Name>`, for example
-     * `components/chat/ChatHeader#ChatHeader`. `factory` gets the current implementation (the
-     * original, or another plugin's override) and returns the new one. Call it during `activate`.
-     */
-    readonly override: (id: string, factory: ComponentOverride) => void;
-    /** Component ids that have rendered so far this session. */
-    readonly rendered: () => ReadonlyArray<string>;
-  };
-  readonly commands: {
-    /** Adds an entry to the command palette. Returns a function that removes it. */
-    readonly register: (command: {
-      readonly id: string;
-      readonly title: string;
-      readonly description?: string;
-      readonly keywords?: ReadonlyArray<string>;
-      /** `mod+shift+k`: `mod` is ⌘ on macOS and Ctrl elsewhere. */
-      readonly shortcut?: string;
-      readonly run: () => unknown;
-    }) => () => void;
-  };
-  readonly slots: {
-    /**
-     * Renders `component` in a named place in the app: `app.overlay`, `sidebar.footer`, or
-     * `chat.header` (props: `environmentId`, `threadId`, `title`). Returns a function that removes it.
-     */
-    readonly add: (slot: PluginSlotName, component: (props: any) => unknown) => () => void;
-  };
-  readonly pages: {
-    /** A full page at `/plugins/<plugin id>/<id>`, also listed in the command palette. */
-    readonly register: (page: {
-      readonly id: string;
-      readonly title: string;
-      readonly component: () => unknown;
-    }) => () => void;
-    readonly open: (id: string) => void;
-  };
-  /** The values of the manifest's `settings` form, kept by the server. */
-  readonly settings: {
-    /** The values as of this device's last connection to the server, for use during `activate`. */
-    readonly current: Readonly<Record<string, string | number | boolean>>;
-    readonly get: () => Promise<Readonly<Record<string, string | number | boolean>>>;
-    /** Changes some values; `null` resets one to its default. */
-    readonly set: (
-      values: Readonly<Record<string, string | number | boolean | null>>,
-    ) => Promise<Readonly<Record<string, string | number | boolean>>>;
-  };
-  readonly styles: {
-    /** Adds a stylesheet to the app. Returns a function that removes it. */
-    readonly add: (css: string) => () => void;
-  };
-  readonly server: {
-    /** Calls a method the plugin's server module registered with `ctx.rpc.handle`. */
-    readonly call: <T = unknown>(method: string, input?: unknown) => Promise<T>;
-  };
-  /** Shows a toast. */
-  readonly notify: (toast: {
-    readonly title: string;
-    readonly description?: string;
-    readonly type?: "info" | "success" | "warning" | "error";
-  }) => void;
-  readonly log: Pick<Console, "info" | "warn" | "error">;
-}
-
-export interface PluginWebDefinition {
-  readonly activate: (api: PluginWebApi) => unknown;
-}
-
 declare global {
   interface Window {
-    T3?: {
-      readonly apiVersion: number;
-      readonly React: typeof React;
-      readonly ReactDOM: typeof ReactDOM;
-      readonly jsxRuntime: typeof jsxRuntime;
-      readonly definePlugin: (definition: PluginWebDefinition) => void;
-    };
+    T3?: T3PluginGlobal;
   }
 }
 

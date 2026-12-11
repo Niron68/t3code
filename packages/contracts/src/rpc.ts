@@ -149,6 +149,9 @@ import {
   PluginsListResult,
   PluginsUpdateSettingsInput,
   PluginsUpdateSettingsResult,
+  PluginsIdInput,
+  PluginsInstallInput,
+  PluginsPluginResult,
 } from "./plugins.ts";
 import {
   AssetAccessError,
@@ -552,6 +555,9 @@ export const WS_METHODS = {
   pluginsGetWebBundle: "plugins.getWebBundle",
   pluginsCall: "plugins.call",
   pluginsUpdateSettings: "plugins.updateSettings",
+  pluginsInstall: "plugins.install",
+  pluginsUninstall: "plugins.uninstall",
+  pluginsPull: "plugins.pull",
   workspaceApproveLayoutCommands: "workspace.approveLayoutCommands",
   filesystemGetMetadata: "filesystem.getMetadata",
   agentSessionsScan: "agentSessions.scan",
@@ -1929,6 +1935,24 @@ const WsPluginsUpdateSettingsRpc = Rpc.make(WS_METHODS.pluginsUpdateSettings, {
   error: Schema.Union([PluginError, EnvironmentAuthorizationError]),
 });
 
+const WsPluginsInstallRpc = Rpc.make(WS_METHODS.pluginsInstall, {
+  payload: PluginsInstallInput,
+  success: PluginsPluginResult,
+  error: Schema.Union([PluginError, EnvironmentAuthorizationError]),
+});
+
+const WsPluginsUninstallRpc = Rpc.make(WS_METHODS.pluginsUninstall, {
+  payload: PluginsIdInput,
+  success: Schema.Struct({}),
+  error: Schema.Union([PluginError, EnvironmentAuthorizationError]),
+});
+
+const WsPluginsPullRpc = Rpc.make(WS_METHODS.pluginsPull, {
+  payload: PluginsIdInput,
+  success: PluginsPluginResult,
+  error: Schema.Union([PluginError, EnvironmentAuthorizationError]),
+});
+
 const WsWorkspaceApproveLayoutCommandsRpc = Rpc.make(WS_METHODS.workspaceApproveLayoutCommands, {
   payload: WorkspaceApproveLayoutCommandsInput,
   success: WorkspaceLayoutCommandsResult,
@@ -2917,6 +2941,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsPluginsGetWebBundleRpc,
   WsPluginsCallRpc,
   WsPluginsUpdateSettingsRpc,
+  WsPluginsInstallRpc,
+  WsPluginsUninstallRpc,
+  WsPluginsPullRpc,
   WsFilesystemGetMetadataRpc,
   WsAgentSessionsScanRpc,
   WsAgentSessionsImportRpc,

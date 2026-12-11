@@ -95,6 +95,7 @@
     "@effect/platform-node": "catalog:",
     "@effect/vitest": "catalog:",
     "@generaltranslation/compiler": "2.0.0-samsara.14",
+    "@t3tools/plugin-sdk": "workspace:*",
     "@tailwindcss/vite": "^4.0.0",
     "@tanstack/router-plugin": "^1.161.0",
     "@types/canvas-confetti": "1.9.0",

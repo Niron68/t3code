@@ -23023,11 +23023,9 @@
   "12f3d38a8b4605a8": "Could not save that setting",
   "60b330d6c0b5f65c": "Plugins",
   "c1e6e5de235e1e3b": "Refresh plugins",
-  "c44966e510640f5c": "This device has no local T3 Code server.",
   "d463a2003eccf648": "Could not list plugins",
   "3cb57d1a946c5697": "Loading plugins…",
   "b103f7da35397008": "No plugins installed",
-  "38347ce8d55a6b5e": "Add a folder with a t3-plugin.json to ~/.t3/plugins on this machine, then refresh.",
   "8604c09b7f8c387c": ["server: ", ["status"]],
   "8c38207bede4dd3b": "no interface code",
   "50877fff3da9b809": ["interface ", ["hash"]],
@@ -23069,5 +23067,15 @@
     "."
   ],
   "6b1da89bf7daab6e": "Update",
-  "6cbff1e5d6379c5e": "Auto-update"
+  "6cbff1e5d6379c5e": "Auto-update",
+  "67be95b88cfc98db": "Connect to a T3 Code server to manage its plugins.",
+  "b6ca21b7dc49a448": "Install one below, or add a folder with a t3-plugin.json to ~/.t3/plugins on the server, then refresh.",
+  "ff4427a7ebaf9fe2": "Install a plugin",
+  "89157698c864775c": "A git URL, or a folder path on the server. Its server code starts running as soon as it is installed.",
+  "180a160f89d51b43": "Source",
+  "6ee5610e85c3fb4d": "Git URL or folder path",
+  "2ffacbedd2e43ff2": ["Uninstall ", ["name"]],
+  "2e424bf0d0b332e1": "Pull",
+  "533666d342339957": "Confirm uninstall",
+  "cc0e82d6578ff61e": "Uninstall"
 }

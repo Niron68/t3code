@@ -24959,11 +24959,9 @@
   "12f3d38a8b4605a8": "Nie udało się zapisać tego ustawienia",
   "60b330d6c0b5f65c": "Wtyczki",
   "c1e6e5de235e1e3b": "Odśwież wtyczki",
-  "c44966e510640f5c": "To urządzenie nie ma lokalnego serwera T3 Code.",
   "d463a2003eccf648": "Nie udało się wyświetlić wtyczek",
   "3cb57d1a946c5697": "Ładowanie wtyczek…",
   "b103f7da35397008": "Brak zainstalowanych wtyczek",
-  "38347ce8d55a6b5e": "Dodaj folder z plikiem t3-plugin.json do ~/.t3/plugins na tym komputerze, a potem odśwież.",
   "8604c09b7f8c387c": ["serwer: ", ["status"]],
   "8c38207bede4dd3b": "brak kodu interfejsu",
   "50877fff3da9b809": ["interfejs ", ["hash"]],
@@ -25005,5 +25003,15 @@
     "."
   ],
   "6b1da89bf7daab6e": "Aktualizuj",
-  "6cbff1e5d6379c5e": "Automatyczna aktualizacja"
+  "6cbff1e5d6379c5e": "Automatyczna aktualizacja",
+  "67be95b88cfc98db": "Połącz się z serwerem T3 Code, aby zarządzać jego wtyczkami.",
+  "b6ca21b7dc49a448": "Zainstaluj jedną poniżej albo dodaj folder z plikiem t3-plugin.json do ~/.t3/plugins na serwerze, a potem odśwież.",
+  "ff4427a7ebaf9fe2": "Zainstaluj wtyczkę",
+  "89157698c864775c": "URL repozytorium git albo ścieżka folderu na serwerze. Jej kod serwerowy zaczyna działać od razu po instalacji.",
+  "180a160f89d51b43": "Źródło",
+  "6ee5610e85c3fb4d": "URL git lub ścieżka folderu",
+  "2ffacbedd2e43ff2": ["Odinstaluj ", ["name"]],
+  "2e424bf0d0b332e1": "Pull",
+  "533666d342339957": "Potwierdź odinstalowanie",
+  "cc0e82d6578ff61e": "Odinstaluj"
 }

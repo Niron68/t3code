@@ -6,6 +6,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import type * as Scope from "effect/Scope";
 
 import * as ServerConfig from "../config.ts";
 import * as MilestoneHub from "../milestones/MilestoneHub.ts";
@@ -41,7 +42,15 @@ const withPlugins = <A, E>(
   files: Readonly<Record<string, string>>,
   body: (
     write: (file: string, contents: string) => Effect.Effect<void>,
-  ) => Effect.Effect<A, E, PluginHost.PluginHost | MilestoneHub.MilestoneHub>,
+  ) => Effect.Effect<
+    A,
+    E,
+    | PluginHost.PluginHost
+    | MilestoneHub.MilestoneHub
+    | FileSystem.FileSystem
+    | Path.Path
+    | Scope.Scope
+  >,
 ) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -139,5 +148,30 @@ it.effect("reports a broken plugin without stopping the others, and reloads edit
         assert.deepStrictEqual(reloaded?.methods, ["version"]);
         assert.strictEqual((yield* host.call({ id: "demo", method: "version" })).output, 2);
       }),
+  ),
+);
+
+it.effect("installs a plugin from a folder, refuses a second copy, and uninstalls it", () =>
+  withPlugins({}, () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const source = yield* fs.makeTempDirectoryScoped({ prefix: "t3code-plugin-source-" });
+      yield* fs.writeFileString(
+        path.join(source, "t3-plugin.json"),
+        JSON.stringify({ id: "copied", name: "Copied", version: "1.0.0", apiVersion: 1 }),
+      );
+      const host = yield* PluginHost.PluginHost;
+
+      const installed = yield* host.install(source);
+      assert.strictEqual(installed.plugin.id, "copied");
+      assert.strictEqual(installed.plugin.serverStatus, "none");
+
+      const again = yield* Effect.flip(host.install(source));
+      assert.include(again.message, "already installed");
+
+      yield* host.uninstall("copied");
+      assert.isFalse((yield* host.list).plugins.some((plugin) => plugin.id === "copied"));
+    }),
   ),
 );

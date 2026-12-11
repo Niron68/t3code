@@ -32,6 +32,21 @@ export const pluginsUpdateSettings = createEnvironmentRpcCommand(connectionAtomR
   tag: WS_METHODS.pluginsUpdateSettings,
 });
 
+export const pluginsInstall = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "plugins:install",
+  tag: WS_METHODS.pluginsInstall,
+});
+
+export const pluginsUninstall = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "plugins:uninstall",
+  tag: WS_METHODS.pluginsUninstall,
+});
+
+export const pluginsPull = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "plugins:pull",
+  tag: WS_METHODS.pluginsPull,
+});
+
 export const pluginsCall = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "plugins:call",
   tag: WS_METHODS.pluginsCall,

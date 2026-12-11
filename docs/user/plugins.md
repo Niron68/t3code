@@ -6,13 +6,15 @@ Plugins add features to T3 Code or change its interface. A plugin can replace or
 
 ## Install a plugin
 
-1. Put the plugin's folder in `~/.t3/plugins/` on the machine that runs the server. The folder name must match the plugin's `id`. To use another folder, set `T3CODE_PLUGINS`.
-2. The server loads it on its next start, or as soon as **Settings → Plugins** is opened or refreshed. It reloads a plugin whenever its files change.
+1. In **Settings → Plugins → Install a plugin**, enter a git URL (`https://…`, `ssh://…` or `git@host:path`) or the absolute path of a folder on the server, then choose **Install**. You can also put the plugin's folder in `~/.t3/plugins/` yourself; the folder name must match the plugin's `id`. To use another folder, set `T3CODE_PLUGINS`.
+2. The server loads it right away. It reloads a plugin whenever its files change. A plugin installed from git has a **Pull** button to update it; **Uninstall** removes its folder but keeps its settings and data.
 3. In **Settings → Plugins**, turn the plugin on, then choose **Reload to apply**. A plugin's settings appear under it on the same page.
 
 Each device enables a plugin's interface code on its own. A device runs the exact version it enabled. When the server has a newer version, the page offers **Update**. Turn on **Auto-update** to take new versions without asking; they apply on the next reload.
 
-Plugins currently load from this device's own server. Mobile apps don't run plugins yet.
+When this device is connected to several environments, pick one at the top of **Settings → Plugins** to manage its plugins. Mobile apps don't run plugins yet.
+
+Installing, pulling and uninstalling need the **terminal** permission on that server, since a plugin's code runs there.
 
 ## Write a plugin
 
@@ -35,11 +37,13 @@ A plugin is a folder with a `t3-plugin.json`:
 }
 ```
 
+To start from a TypeScript and React project with a build set up, copy [`examples/plugins-src/react-template`](../../examples/plugins-src/react-template). Types for both halves are in [`packages/plugin-sdk`](../../packages/plugin-sdk): `@t3tools/plugin-sdk/server` and `@t3tools/plugin-sdk/web`.
+
 `server`, `web` and `settings` are all optional. A setting's `type` is `string`, `number` or `boolean`; a string can have `enum` (a picker) or `multiline: true`. The server keeps the values, and both halves of the plugin read them. [`examples/plugins/hello-plugin`](../../examples/plugins/hello-plugin) uses every feature below.
 
 ### Server code
 
-The server module's default export is `{ setup(ctx) }` or a `setup` function. Setup has 20 seconds to finish.
+The server module (`.mjs`, `.js`, or `.ts`, whose types the server strips) default-exports `{ setup(ctx) }` or a `setup` function. Setup has 20 seconds to finish.
 
 ```js
 export default {
