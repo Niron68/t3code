@@ -795,6 +795,23 @@ describe("Pi background compaction", () => {
     assert.deepEqual(await reported({ compaction: { enabled: false } }), [undefined, undefined]);
     // Pi before getSettings cannot say where it compacts.
     assert.deepEqual(await reported(undefined), [undefined, undefined]);
+
+    // Turned off again when the setting is: the status is cleared and stays silent.
+    const { handlers, commands } = await load({});
+    const statuses: Array<[string, string | undefined]> = [];
+    const ctx = {
+      model: big,
+      ui: { setStatus: (key: string, text?: string) => statuses.push([key, text]) },
+    };
+    const command = commands.get(PI_T3_COMPACTION_POINT_COMMAND) as (
+      args: string,
+      ctx: unknown,
+    ) => unknown;
+    await command("", ctx);
+    await command("off", ctx);
+    handlers.get("agent_start")!({}, ctx);
+    assert.deepEqual(statuses.at(-1), [PI_T3_COMPACTION_POINT_STATUS, undefined]);
+    assert.equal(statuses.length, 2);
   });
 
   it("uses a prepared compaction only while its cut is still current", async () => {
@@ -852,6 +869,8 @@ describe("Pi background compaction", () => {
       { modelId: "small" },
       // 20k after the copy's compaction plus 170k since its cut does not fit under 183,616.
       { tokensBefore: 270_000 },
+      // A size Pi could not compute never counts as fitting.
+      { tokensBefore: Number.NaN },
     ]) {
       assert.isUndefined(compact(stale), JSON.stringify(stale));
     }
