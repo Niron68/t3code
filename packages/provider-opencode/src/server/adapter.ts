@@ -3958,7 +3958,9 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
           boundaryMessageId: string,
         ) {
           let current = { sessionId, messages };
-          for (let hops = 0; hops < 8; hops += 1) {
+          const visited = new Set<string>();
+          while (!visited.has(current.sessionId)) {
+            visited.add(current.sessionId);
             const index = current.messages.findIndex(({ info }) => info.id === boundaryMessageId);
             if (index >= 0) return { ...current, index };
             const source = current.messages
@@ -4097,17 +4099,20 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
             const sourceId = sourceRef?.nativeId;
             const model = OpenCodeRuntime.parseOpenCodeModelSlug(prepared.modelSelection.model);
             const state = sourceId == null ? undefined : threads.get(sourceId);
+            // Work landing in the source after the switch would be lost, so this runs again
+            // right before it.
+            const sourceBusy = () =>
+              state?.activeTurn != null ||
+              state?.wake != null ||
+              [...busySessionIds, ...unstartedSessionIds].some(
+                (sessionId) => rootSessionOf(sessionId) === sourceId,
+              );
             if (
               sourceRef == null ||
               sourceId == null ||
               sourceId !== prepared.sourceNativeThreadId ||
               model === null ||
-              state?.activeTurn != null ||
-              state?.wake != null ||
-              // A background task's result would land in the source after the switch.
-              [...busySessionIds, ...unstartedSessionIds].some(
-                (sessionId) => rootSessionOf(sessionId) === sourceId,
-              )
+              sourceBusy()
             ) {
               return null;
             }
@@ -4130,17 +4135,33 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
             ) {
               return null;
             }
-            const summary = openCodeCopySummary(
-              yield* readMessages(prepared.nativeThreadId),
-              cutIndex,
-            );
+            const copyMessages = yield* readMessages(prepared.nativeThreadId);
+            const summary = openCodeCopySummary(copyMessages, cutIndex);
             if (summary === undefined) return null;
+            // OpenCode keeps the turns from the compaction's tail_start_id on verbatim.
+            const keptFrom = copyMessages[cutIndex + 1]?.parts.flatMap((part) =>
+              part.type === "compaction" && part.tail_start_id !== undefined
+                ? [part.tail_start_id]
+                : [],
+            )[0];
+            const keptIndex = copyMessages.findIndex((message) => message.info.id === keptFrom);
+            const kept = keptIndex < 0 ? [] : copyMessages.slice(keptIndex, cutIndex + 1);
             const tailText = renderOpenCodeCompactionTail(tail);
+            yield* Effect.all(
+              [
+                OpenCodeRuntime.readOpenCodeCatalogModel(client, model, undefined, variantCache),
+                readCompactionConfig(),
+              ],
+              { concurrency: "unbounded" },
+            );
             const threshold = autoCompactThresholdFor(prepared.modelSelection.model);
             // The tail is never cut short; one that does not fit leaves compaction to OpenCode.
             if (
               threshold !== undefined &&
-              summary.tokens.output + openCodeTokenEstimate(tailText) >= threshold
+              summary.tokens.output +
+                openCodeTokenEstimate(renderOpenCodeCompactionTail(kept)) +
+                openCodeTokenEstimate(tailText) >=
+                threshold
             ) {
               return null;
             }
@@ -4177,6 +4198,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
               nativeThreadRef: { ...sourceRef, nativeId: prepared.nativeThreadId },
               updatedAt: yield* DateTime.now,
             } satisfies OrchestrationV2ProviderThread;
+            if (sourceBusy()) return null;
             const copyState = registerThread(copy, moved, state?.appThread ?? null);
             // Its event may still be on the way; a known message starts no wake.
             if (!copyState.userMessageIds.includes(tailMessageId)) {

@@ -355,7 +355,7 @@ function nativeAssistant(
   return { info: { id, role: "assistant", time: { created: 1, completed: 2 }, ...info }, parts };
 }
 
-function compactedCopy(prefix: string, copied: number) {
+function compactedCopy(prefix: string, copied: number, keptFrom?: number) {
   return [
     ...Array.from({ length: copied }, (_, index) =>
       index % 2 === 0
@@ -364,7 +364,13 @@ function compactedCopy(prefix: string, copied: number) {
     ),
     {
       info: { id: `${prefix}-compaction`, role: "user", time: { created: 3 }, agent: "build" },
-      parts: [{ type: "compaction", auto: false }],
+      parts: [
+        {
+          type: "compaction",
+          auto: false,
+          ...(keptFrom === undefined ? {} : { tail_start_id: `${prefix}-${keptFrom}` }),
+        },
+      ],
     },
     nativeAssistant(`${prefix}-summary`, [{ type: "text", text: "summary" }], {
       summary: true,
@@ -389,6 +395,8 @@ const makeBackgroundCompactionHarness = Effect.fn("makeBackgroundCompactionHarne
     readonly copy: ReadonlyArray<unknown>;
     readonly sourceRevert?: boolean;
     readonly onSummarize?: () => ReadonlyArray<unknown>;
+    readonly onPrompt?: (events: ReturnType<typeof asyncEventStream>) => Promise<unknown>;
+    readonly limit?: { readonly context: number; readonly output: number };
   },
 ) {
   const sourceId = `bg-${suffix}`;
@@ -410,6 +418,19 @@ const makeBackgroundCompactionHarness = Effect.fn("makeBackgroundCompactionHarne
     sourceId,
     {
       event: { subscribe: async () => ({ stream: nativeEvents.stream }) },
+      config: { get: async () => ({ data: {} }) },
+      provider: {
+        list: async () => ({
+          data: {
+            all: [
+              {
+                id: NATIVE_MODEL.providerID,
+                models: { [NATIVE_MODEL.modelID]: { limit: fixture.limit } },
+              },
+            ],
+          },
+        }),
+      },
       session: {
         create: async () => ({ data: { id: sourceId, time: { created: 1, updated: 1 } } }),
         get: async ({ sessionID }: { sessionID: string }) => ({
@@ -450,6 +471,7 @@ const makeBackgroundCompactionHarness = Effect.fn("makeBackgroundCompactionHarne
           readonly parts: ReadonlyArray<unknown>;
         }) => {
           calls.prompt.push(input);
+          await fixture.onPrompt?.(nativeEvents);
           sessions.set(input.sessionID, [
             ...(sessions.get(input.sessionID) ?? []),
             {
@@ -479,7 +501,7 @@ const makeBackgroundCompactionHarness = Effect.fn("makeBackgroundCompactionHarne
     cutPoint: "msg-4",
     modelSelection: harness.modelSelection,
   };
-  return { ...harness, calls, copyId, prepared, sourceId };
+  return { ...harness, calls, copyId, prepared, sessions, sourceId };
 });
 
 describe("OpenCodeAdapterV2", () => {
@@ -3697,11 +3719,66 @@ describe("OpenCodeAdapterV2", () => {
         { sessionID: harness.sourceId, messageID: "msg-3" },
       ]);
 
+      // Nine switches later the first source still holds the turn's boundary.
+      let head = harness.copyId;
+      for (let switches = 2; switches <= 9; switches += 1) {
+        const next = `${harness.copyId}-${switches}`;
+        harness.sessions.set(next, [
+          {
+            info: { id: `${next}-tail`, role: "user", time: { created: 5 } },
+            parts: [{ type: "text", text: "since", metadata: { t3CompactedFrom: head } }],
+          },
+        ]);
+        head = next;
+      }
+      yield* harness.runtime.forkThread({
+        sourceProviderThread: {
+          ...moved!,
+          nativeThreadRef: { ...moved!.nativeThreadRef!, nativeId: head },
+        },
+        sourceProviderTurns: turns,
+        providerTurnId: turns[0]!.id,
+        targetThreadId: ThreadId.make("thread-opencode-bg-deep"),
+      });
+      assert.deepEqual(harness.calls.fork.at(-1), {
+        sessionID: harness.sourceId,
+        messageID: "msg-3",
+      });
+
       yield* harness.startTurn("next", moved!);
       assert.deepEqual(
         harness.calls.promptAsync.map((call) => call.sessionID),
         [harness.copyId],
       );
+    }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, McpProviderSessions.layer))),
+  );
+
+  it.effect("keeps the source when its work arrives while the copy is being written", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeBackgroundCompactionHarness("late-wake", {
+        source: BACKGROUND_COMPACTION_SOURCE,
+        copy: compactedCopy("copy", 4),
+        onPrompt: (events) =>
+          events.push({
+            type: "message.updated",
+            properties: {
+              sessionID: "bg-late-wake",
+              info: {
+                id: "msg-late",
+                sessionID: "bg-late-wake",
+                role: "user",
+                time: { created: 5 },
+              },
+            },
+          }),
+      });
+
+      const moved = yield* harness.runtime.applyPreparedCompaction!({
+        providerThread: harness.providerThread,
+        prepared: harness.prepared,
+      });
+
+      assert.isNull(moved);
     }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, McpProviderSessions.layer))),
   );
 
@@ -3723,12 +3800,18 @@ describe("OpenCodeAdapterV2", () => {
     ],
     ["the copy was never compacted", { copy: BACKGROUND_COMPACTION_SOURCE }],
     ["a turn runs on the source", { startTurn: true }],
+    // The summary alone fits under 30 tokens; with the turns OpenCode kept verbatim it does not.
+    [
+      "the copy's kept turns leave no room",
+      { copy: compactedCopy("copy", 4, 0), limit: { context: 40, output: 10 } },
+    ],
   ] as const)("keeps the source when %s", ([, override]) =>
     Effect.gen(function* () {
       const harness = yield* makeBackgroundCompactionHarness("stale", {
         source: "source" in override ? override.source : BACKGROUND_COMPACTION_SOURCE,
         copy: "copy" in override ? override.copy : compactedCopy("copy", 4),
         sourceRevert: "sourceRevert" in override,
+        ...("limit" in override ? { limit: override.limit } : {}),
       });
       if ("startTurn" in override) yield* harness.startTurn("still working");
 
