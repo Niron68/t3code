@@ -3275,6 +3275,7 @@ describe("ClaudeAdapterV2 background compaction", () => {
         assert.equal(prepared.sourceNativeThreadId, sourceSessionId);
         assert.equal(prepared.cutPoint, uuid(3));
         assert.equal(prepared.afterTokenCount, 8_000);
+        assert.equal(prepared.tokensAtCut, 50_000);
         assert.notEqual(prepared.nativeThreadId, sourceSessionId);
         const compactionQuery = openedQueries[1];
         assert.equal(compactionQuery?.options.resume, prepared.nativeThreadId);

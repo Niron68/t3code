@@ -7780,26 +7780,34 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             if (tokenUsage.inputTokens <= 0) return;
             context.compactionTokens = undefined;
           }
-          if (
-            !("autoCompactThreshold" in tokenUsage) &&
-            !autoCompactThresholdReads.has(context) &&
-            (yield* backgroundCompactionEnabled)
-          ) {
+          // Marked before any await, so concurrent usage updates start one read.
+          if (!("autoCompactThreshold" in tokenUsage) && !autoCompactThresholdReads.has(context)) {
             autoCompactThresholdReads.add(context);
             const live = yield* Ref.get(queryContext);
             const nativeThreadId = context.nativeThreadId;
-            if (live?.nativeThreadId === nativeThreadId && live.query.autoCompactThreshold) {
+            if (
+              !(yield* backgroundCompactionEnabled) ||
+              live?.nativeThreadId !== nativeThreadId ||
+              live.query.autoCompactThreshold === undefined
+            ) {
+              autoCompactThresholdReads.delete(context);
+            } else {
               const queryIdentity = live.selection.queryIdentity;
               yield* live.query.autoCompactThreshold.pipe(
                 Effect.timeout("15 seconds"),
                 Effect.flatMap((threshold) =>
-                  // A selection applied while this ran makes its answer the old model's.
-                  live.selection.queryIdentity === queryIdentity
-                    ? Effect.sync(() => {
-                        if (threshold === undefined) autoCompactThresholds.delete(nativeThreadId);
-                        else autoCompactThresholds.set(nativeThreadId, threshold);
-                      })
-                    : Effect.fail("stale"),
+                  Effect.gen(function* () {
+                    // Another process or a selection applied meanwhile makes the answer stale.
+                    const current = yield* Ref.get(queryContext);
+                    if (
+                      current?.query !== live.query ||
+                      live.selection.queryIdentity !== queryIdentity
+                    ) {
+                      return yield* Effect.fail("stale");
+                    }
+                    if (threshold === undefined) autoCompactThresholds.delete(nativeThreadId);
+                    else autoCompactThresholds.set(nativeThreadId, threshold);
+                  }),
                 ),
                 // Tried again on the turn's next usage.
                 Effect.tapCause(() => Effect.sync(() => autoCompactThresholdReads.delete(context))),
@@ -15037,11 +15045,15 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             Effect.tapError(() =>
               Effect.sync(() => {
                 live.selection = { ...live.selection, queryIdentity: "" };
+                autoCompactThresholds.delete(live.nativeThreadId);
               }),
             ),
           );
           live.selection = selection;
           autoCompactThresholds.delete(live.nativeThreadId);
+          // The running turn reads the new model's point on its next usage.
+          const turn = yield* Ref.get(activeTurn);
+          if (turn !== null) autoCompactThresholdReads.delete(turn);
         });
         const applySelectionLive = (
           live: ClaudeLiveQueryContext,
@@ -15060,6 +15072,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               orElse: () =>
                 Effect.sync(() => {
                   live.selection = { ...live.selection, queryIdentity: "" };
+                  autoCompactThresholds.delete(live.nativeThreadId);
                 }).pipe(
                   Effect.andThen(
                     Effect.logWarning("orchestration-v2.claude-live-selection-timeout", {
@@ -15447,6 +15460,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             status: "active",
           });
           const closed = yield* Deferred.make<void, never>();
+          // A new process reads its own compaction point; the old one's is not carried over.
+          autoCompactThresholds.delete(nativeThreadId);
           const context: ClaudeLiveQueryContext = {
             options: queryOptions,
             queryPolicy,
@@ -16759,18 +16774,22 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           return yield* query.messages.pipe(
             Stream.takeUntil((message) => message.type === "result"),
             Stream.runFold(
-              () => ({ compacted: false, afterTokenCount: undefined as number | undefined }),
+              () => ({
+                compacted: false,
+                afterTokenCount: undefined as number | undefined,
+                tokensAtCut: undefined as number | undefined,
+              }),
               (state, message) => {
                 if (message.type === "system" && message.subtype === "compact_boundary") {
-                  const postTokens = message.compact_metadata.post_tokens;
+                  const count = (tokens: unknown) =>
+                    typeof tokens === "number" && Number.isFinite(tokens) && tokens > 0
+                      ? Math.round(tokens)
+                      : undefined;
                   return {
                     compacted: true,
-                    afterTokenCount:
-                      typeof postTokens === "number" &&
-                      Number.isFinite(postTokens) &&
-                      postTokens > 0
-                        ? Math.round(postTokens)
-                        : undefined,
+                    afterTokenCount: count(message.compact_metadata.post_tokens),
+                    // The copy before /compact is the source at the cut.
+                    tokensAtCut: count(message.compact_metadata.pre_tokens),
                   };
                 }
                 return state;
@@ -16836,7 +16855,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             const compaction = yield* compactCopy(live, threadId, forked.sessionId).pipe(
               Effect.timeout(CLAUDE_BACKGROUND_COMPACTION_TIMEOUT),
               Effect.onExit((exit) =>
-                Exit.isSuccess(exit) && exit.value.compacted
+                Exit.isSuccess(exit) &&
+                exit.value.compacted &&
+                exit.value.afterTokenCount !== undefined &&
+                exit.value.tokensAtCut !== undefined
                   ? Effect.void
                   : discardPreparedCompaction(prepared),
               ),
@@ -16844,9 +16866,15 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             if (!compaction.compacted) {
               return yield* backgroundCompactionError("Claude did not compact the copy");
             }
-            return compaction.afterTokenCount === undefined
-              ? prepared
-              : { ...prepared, afterTokenCount: compaction.afterTokenCount };
+            // Without its size the copy cannot be shown to fit once the tail is added.
+            if (compaction.afterTokenCount === undefined || compaction.tokensAtCut === undefined) {
+              return yield* backgroundCompactionError("Claude did not report the copy's size");
+            }
+            return {
+              ...prepared,
+              afterTokenCount: compaction.afterTokenCount,
+              tokensAtCut: compaction.tokensAtCut,
+            };
           },
           (effect) =>
             effect.pipe(

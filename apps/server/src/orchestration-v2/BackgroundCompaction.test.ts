@@ -235,16 +235,14 @@ describe("backgroundCompactionApplyReason", () => {
     expect(
       backgroundCompactionApplyReason({
         compaction,
-        compactionCommand: true,
-        slashCommand: false,
+        message: "compaction",
         usageByRun: growing,
       }),
     ).toBe("compaction_command");
     expect(
       backgroundCompactionApplyReason({
         compaction,
-        compactionCommand: false,
-        slashCommand: false,
+        message: "normal",
         usageByRun: growing,
       }),
     ).toBeNull();
@@ -253,8 +251,7 @@ describe("backgroundCompactionApplyReason", () => {
     expect(
       backgroundCompactionApplyReason({
         compaction,
-        compactionCommand: false,
-        slashCommand: false,
+        message: "normal",
         usageByRun: due,
       }),
     ).toBe("compaction_due");
@@ -263,8 +260,7 @@ describe("backgroundCompactionApplyReason", () => {
     expect(
       backgroundCompactionApplyReason({
         compaction,
-        compactionCommand: false,
-        slashCommand: false,
+        message: "normal",
         usageByRun: withoutPoint,
       }),
     ).toBeNull();
@@ -272,8 +268,7 @@ describe("backgroundCompactionApplyReason", () => {
     expect(
       backgroundCompactionApplyReason({
         compaction,
-        compactionCommand: true,
-        slashCommand: false,
+        message: "compaction",
         usageByRun: withoutPoint,
       }),
     ).toBeNull();
@@ -281,16 +276,14 @@ describe("backgroundCompactionApplyReason", () => {
     expect(
       backgroundCompactionApplyReason({
         compaction,
-        compactionCommand: false,
-        slashCommand: true,
+        message: "other_slash",
         usageByRun: due,
       }),
     ).toBeNull();
     expect(
       backgroundCompactionApplyReason({
         compaction,
-        compactionCommand: false,
-        slashCommand: false,
+        message: "normal",
         usageByRun: withoutPoint,
         sessionThreshold: 67_000,
       }),
@@ -299,8 +292,7 @@ describe("backgroundCompactionApplyReason", () => {
     expect(
       backgroundCompactionApplyReason({
         compaction,
-        compactionCommand: false,
-        slashCommand: false,
+        message: "normal",
         usageByRun: [usage(66_000, 2)],
       }),
     ).toBeNull();
@@ -311,8 +303,7 @@ describe("backgroundCompactionApplyReason", () => {
     expect(
       backgroundCompactionApplyReason({
         compaction,
-        compactionCommand: true,
-        slashCommand: false,
+        message: "compaction",
         usageByRun: [usage(60_000, 2)],
       }),
     ).toBe("compaction_command");
@@ -323,8 +314,16 @@ describe("backgroundCompactionApplyReason", () => {
     expect(
       backgroundCompactionApplyReason({
         compaction: bloated,
-        compactionCommand: true,
-        slashCommand: false,
+        message: "compaction",
+        usageByRun: [usage(60_000, 2)],
+      }),
+    ).toBe("does_not_fit");
+    // Counted from the size at the cut, not from usage when the copy was started: a cut behind
+    // in-flight work leaves a longer tail (8,000 + 60,000 - 1,000 reaches 67,000).
+    expect(
+      backgroundCompactionApplyReason({
+        compaction: { ...compaction, prepared: { ...compaction.prepared, tokensAtCut: 1_000 } },
+        message: "compaction",
         usageByRun: [usage(60_000, 2)],
       }),
     ).toBe("does_not_fit");
@@ -394,19 +393,66 @@ describe("providerThreadUsageByRun", () => {
     expect(used([] as never)).toEqual([40_000, 50_000]);
     // A compaction in run 3 starts the count over there.
     expect(
-      used([{ type: "compaction", runId: RunId.make("run-3"), providerThreadId }] as never),
+      used([
+        { type: "compaction", status: "completed", runId: RunId.make("run-3"), providerThreadId },
+      ] as never),
     ).toEqual([50_000]);
+    // A stopped /compact, or one on a rolled-back run, compacted nothing.
+    expect(
+      used([
+        { type: "compaction", status: "cancelled", runId: RunId.make("run-3"), providerThreadId },
+        { type: "compaction", status: "completed", runId: RunId.make("run-2"), providerThreadId },
+      ] as never),
+    ).toEqual([40_000, 50_000]);
   });
 });
 
 describe("BackgroundCompactions", () => {
+  const start = { appThreadId: threadId, providerThreadId };
   it.effect("never revives a compaction dropped while it was being prepared", () =>
     Effect.gen(function* () {
       const compactions = yield* BackgroundCompactionService.BackgroundCompactions;
-      expect(yield* compactions.begin(source)).toBe(true);
+      // Dropped before its first read: the prepare cannot begin.
+      expect(yield* compactions.reserve(start)).toBe(true);
+      expect(yield* compactions.reserve({ ...start })).toBe(false);
+      yield* compactions.dropWhere((candidate) =>
+        invalidatesBackgroundCompaction(
+          candidate,
+          event("provider-thread.updated", providerThread),
+        ),
+      );
+      expect(yield* compactions.begin(start, source)).toBe(false);
+
+      expect(yield* compactions.reserve(start)).toBe(true);
+      expect(yield* compactions.begin(start, source)).toBe(true);
       yield* compactions.dropWhere((candidate) => candidate.providerThreadId === providerThreadId);
       expect(yield* compactions.finish(source, compaction.prepared)).toBe(false);
       expect(yield* compactions.has(providerThreadId)).toBe(false);
+    }).pipe(Effect.provide(BackgroundCompactionService.layer)),
+  );
+
+  it.effect("never commits a compaction dropped while it was being applied", () =>
+    Effect.gen(function* () {
+      const compactions = yield* BackgroundCompactionService.BackgroundCompactions;
+      const ready = () =>
+        Effect.gen(function* () {
+          expect(yield* compactions.reserve(start)).toBe(true);
+          expect(yield* compactions.begin(start, source)).toBe(true);
+          expect(yield* compactions.finish(source, compaction.prepared)).toBe(true);
+          return (yield* compactions.ready(providerThreadId))!;
+        });
+      const kept = yield* ready();
+      expect(yield* compactions.take(kept)).toBe(true);
+      // Still held, so no second copy is prepared beside it.
+      expect(yield* compactions.has(providerThreadId)).toBe(true);
+      expect(yield* compactions.release(kept)).toBe(true);
+
+      // Turning the flag off and on again while it applies still drops it.
+      const invalidated = yield* ready();
+      expect(yield* compactions.take(invalidated)).toBe(true);
+      yield* compactions.dropWhere(() => true);
+      expect(yield* compactions.reserve(start)).toBe(true);
+      expect(yield* compactions.release(invalidated)).toBe(false);
     }).pipe(Effect.provide(BackgroundCompactionService.layer)),
   );
 });

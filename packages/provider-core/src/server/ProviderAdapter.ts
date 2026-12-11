@@ -717,8 +717,10 @@ export interface ProviderAdapterV2PreparedCompaction {
   readonly sourceNativeThreadId: string;
   /** The last completed native item of the source the copy holds; what follows it is the tail. */
   readonly cutPoint: string;
-  /** The copy's context size right after compaction, before the tail, when the provider reports it. */
+  /** The copy's context size right after compaction, before the tail. Left out only by a provider that checks the fit itself at apply. */
   readonly afterTokenCount?: number;
+  /** The source's context size at the cut, when the provider can tell; the tail is counted from it. */
+  readonly tokensAtCut?: number;
 }
 
 export interface ProviderAdapterV2EventSubscription {
