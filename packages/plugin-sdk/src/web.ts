@@ -45,6 +45,8 @@ export interface PluginThread {
   readonly settled: boolean;
   readonly createdAt: string;
   readonly updatedAt: string;
+  /** The driver of the thread's provider (`claudeAgent`, `codex`, …), or null when unknown. */
+  readonly provider: string | null;
 }
 
 /** A project as plugins see it. */

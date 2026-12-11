@@ -40,14 +40,29 @@ import {
 } from "../state/entities";
 import { newMessageId, newThreadId } from "../lib/utils";
 import { resolveNewThreadModelSelectionFor } from "../lib/seedDraftModelSelection";
-import { readEnvironment } from "../state/environments";
+import { readEnvironment, readEnvironmentProviders } from "../state/environments";
 import { environmentThreadShells, threadEnvironment } from "../state/threads";
 import { hasLiveOperateGrant } from "../state/use-orchestration-command";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { markInPlaceReveal } from "./inPlaceReveal";
 import { buildThreadRouteParams } from "../threadRoutes";
 
-export function toPluginThread(shell: EnvironmentThreadShell): PluginThread {
+/** The driver (`claudeAgent`, `codex`, …) of an environment's provider instance, or null. */
+export type DriverOf = (instanceId: string) => string | null;
+
+/** Reads each environment's providers at call time: their list changes as servers report. */
+export const liveDriverOf =
+  (environmentId: string): DriverOf =>
+  (instanceId) =>
+    readEnvironmentProviders(EnvironmentId.make(environmentId))?.find(
+      (provider) => provider.instanceId === instanceId,
+    )?.driver ?? null;
+
+export function toPluginThread(
+  shell: EnvironmentThreadShell,
+  driverOf: DriverOf = () => null,
+): PluginThread {
+  const instanceId = shell.modelSelection?.instanceId ?? null;
   return {
     environmentId: shell.environmentId,
     id: shell.id,
@@ -62,8 +77,12 @@ export function toPluginThread(shell: EnvironmentThreadShell): PluginThread {
       (shell.settledOverride == null && shell.settledAt != null),
     createdAt: shell.createdAt,
     updatedAt: shell.updatedAt,
+    provider: instanceId === null ? null : driverOf(instanceId),
   };
 }
+
+const toLivePluginThread = (shell: EnvironmentThreadShell) =>
+  toPluginThread(shell, liveDriverOf(shell.environmentId));
 
 export function toPluginProject(project: EnvironmentProject): PluginProject {
   return {
@@ -75,17 +94,17 @@ export function toPluginProject(project: EnvironmentProject): PluginProject {
 }
 
 export function listPluginThreads(): PluginThread[] {
-  return readThreadShells().map(toPluginThread);
+  return readThreadShells().map(toLivePluginThread);
 }
 
 export function subscribePluginThreads(listener: (threads: PluginThread[]) => void): () => void {
   return appAtomRegistry.subscribe(environmentThreadShells.threadShellsAtom, (shells) =>
-    listener(shells.map(toPluginThread)),
+    listener(shells.map(toLivePluginThread)),
   );
 }
 
 export function usePluginThreads(): PluginThread[] {
-  return useThreadShells().map(toPluginThread);
+  return useThreadShells().map(toLivePluginThread);
 }
 
 export function listPluginProjects(): PluginProject[] {

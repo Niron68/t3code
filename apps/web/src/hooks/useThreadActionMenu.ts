@@ -3,7 +3,7 @@ import {
   runPluginThreadAction,
   withPluginThreadActions,
 } from "../plugins/threadActions";
-import { toPluginThread } from "../plugins/threadsApi";
+import { liveDriverOf, toPluginThread } from "../plugins/threadsApi";
 import {
   joinableGroups,
   openThreadGroupDialog,
@@ -152,7 +152,7 @@ export function useThreadActionMenu(input: {
     const isRegeneratingTitle = thread.titleRegeneration != null;
     const snoozePresets = resolveSnoozePresets(now, timestampFormat, threadRef.environmentId);
     const groups = joinableGroups([thread]);
-    const pluginThread = toPluginThread(thread);
+    const pluginThread = toPluginThread(thread, liveDriverOf(thread.environmentId));
     const items = withPluginThreadActions(
       buildThreadActionMenuItems({
         canOperate: readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope),

@@ -276,3 +276,18 @@ describe("toSendInput", () => {
     expect(input.bootstrap).toBeUndefined();
   });
 });
+
+describe("toPluginThread provider", () => {
+  it("gives the driver of the thread's provider instance", () => {
+    const thread = toPluginThread(
+      shell({ modelSelection: { instanceId: "my-claude", model: "opus" } } as never),
+      (instanceId) => (instanceId === "my-claude" ? "claudeAgent" : null),
+    );
+    expect(thread.provider).toBe("claudeAgent");
+  });
+
+  it("is null when the instance is unknown", () => {
+    expect(toPluginThread(shell({}), () => null).provider).toBeNull();
+    expect(toPluginThread(shell({})).provider).toBeNull();
+  });
+});
