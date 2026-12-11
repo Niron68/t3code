@@ -111,6 +111,10 @@ import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter"
 import type * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import * as ClaudeAdapterV2 from "./ClaudeAdapterV2.ts";
+import {
+  claudeCompactionCutPoint,
+  claudePreparedCompactionTail,
+} from "./claudePreparedCompaction.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderInstallationGate from "../../provider/ProviderInstallationGate.ts";
 import { withInlineContext } from "../ContextHandoffDelivery.ts";
@@ -2970,6 +2974,89 @@ describe("ClaudeAdapterV2 native fork", () => {
 });
 
 describe("ClaudeAdapterV2 background compaction", () => {
+  it("cuts only where every tool call has its result, and copies only a tail that answers its own calls", () => {
+    const sessionId = "44444444-4444-4444-8444-444444444444";
+    const copySessionId = "55555555-5555-4555-8555-555555555555";
+    const line = (
+      uuid: string,
+      parentUuid: string | null,
+      type: "user" | "assistant",
+      content: unknown,
+      stopReason?: string,
+    ) =>
+      JSON.stringify({
+        type,
+        uuid,
+        parentUuid,
+        sessionId,
+        isSidechain: false,
+        message:
+          type === "user"
+            ? { role: "user", content }
+            : { role: "assistant", content, stop_reason: stopReason ?? null },
+      });
+    const use = (id: string) => ({ type: "tool_use", id, name: "Bash", input: {} });
+    const result = (id: string) => ({ type: "tool_result", tool_use_id: id, content: "ok" });
+    // Two parallel calls whose results land one after the other on a straight chain.
+    const parallel = [
+      line("u0", null, "user", "Hi"),
+      line("a0", "u0", "assistant", [{ type: "text", text: "Hello" }], "end_turn"),
+      line("u1", "a0", "user", "Run both"),
+      line("a1", "u1", "assistant", [use("tool-a"), use("tool-b")], "tool_use"),
+      line("r1", "a1", "user", [result("tool-a")]),
+    ];
+    const finished = [
+      ...parallel,
+      line("r2", "r1", "user", [result("tool-b")]),
+      line("a2", "r2", "assistant", [{ type: "text", text: "Both ran" }], "end_turn"),
+    ];
+    assert.equal(claudeCompactionCutPoint(parallel.join("\n")), "a0");
+    assert.equal(claudeCompactionCutPoint(finished.join("\n")), "a2");
+
+    const copyAt = (cutPoint: string) =>
+      [
+        { type: "user", uuid: "c0", parentUuid: null, sessionId: copySessionId },
+        {
+          type: "assistant",
+          uuid: "c1",
+          parentUuid: "c0",
+          sessionId: copySessionId,
+          forkedFrom: { sessionId, messageUuid: cutPoint },
+        },
+        {
+          type: "system",
+          subtype: "compact_boundary",
+          uuid: "c2",
+          parentUuid: null,
+          sessionId: copySessionId,
+        },
+        {
+          type: "user",
+          uuid: "c3",
+          parentUuid: "c2",
+          isCompactSummary: true,
+          sessionId: copySessionId,
+        },
+      ]
+        .map((entry) => JSON.stringify(entry))
+        .join("\n");
+    let next = 0;
+    const tail = (source: ReadonlyArray<string>, cutPoint: string) =>
+      claudePreparedCompactionTail({
+        source: source.join("\n"),
+        copy: copyAt(cutPoint),
+        sourceSessionId: sessionId,
+        copySessionId,
+        cutPoint,
+        newUuid: () => `n${next++}`,
+      });
+    assert.lengthOf(tail(finished, "a0") ?? [], 5);
+    // A result whose call the summary replaced.
+    assert.isUndefined(tail(finished, "r1"));
+    // A call still waiting for its result.
+    assert.isUndefined(tail(parallel, "a0"));
+  });
+
   it.effect(
     "compacts a fork mid-turn, then moves the thread to it with the work done after the cut",
     () =>
@@ -3180,6 +3267,11 @@ describe("ClaudeAdapterV2 background compaction", () => {
           providerThread,
           modelSelection: CLAUDE_TEST_MODEL_SELECTION,
         });
+        const applyInput = {
+          providerThread,
+          prepared,
+          modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+        };
         assert.equal(prepared.sourceNativeThreadId, sourceSessionId);
         assert.equal(prepared.cutPoint, uuid(3));
         assert.equal(prepared.afterTokenCount, 8_000);
@@ -3208,7 +3300,7 @@ describe("ClaudeAdapterV2 background compaction", () => {
           ["/compact"],
         );
         // Applying waits for the turn boundary.
-        assert.isNull(yield* runtime.applyPreparedCompaction!({ providerThread, prepared }));
+        assert.isNull(yield* runtime.applyPreparedCompaction!(applyInput));
 
         yield* fileSystem.writeFileString(
           sourcePath,
@@ -3259,13 +3351,13 @@ describe("ClaudeAdapterV2 background compaction", () => {
           sourcePath,
           `${[...beforeCut, ...afterCut, compactedSource].join("\n")}\n`,
         );
-        assert.isNull(yield* runtime.applyPreparedCompaction!({ providerThread, prepared }));
+        assert.isNull(yield* runtime.applyPreparedCompaction!(applyInput));
         // So does a rewind to before the cut.
         yield* fileSystem.writeFileString(
           sourcePath,
           `${[...beforeCut.slice(0, 2), entry(7, "user", "Rewound").replace(`"parentUuid":"${uuid(6)}"`, `"parentUuid":"${uuid(2)}"`)].join("\n")}\n`,
         );
-        assert.isNull(yield* runtime.applyPreparedCompaction!({ providerThread, prepared }));
+        assert.isNull(yield* runtime.applyPreparedCompaction!(applyInput));
         // So do parallel tool calls written as two branches after the cut: resume loads both.
         yield* fileSystem.writeFileString(
           sourcePath,
@@ -3279,14 +3371,14 @@ describe("ClaudeAdapterV2 background compaction", () => {
             ...afterCut,
           ].join("\n")}\n`,
         );
-        assert.isNull(yield* runtime.applyPreparedCompaction!({ providerThread, prepared }));
+        assert.isNull(yield* runtime.applyPreparedCompaction!(applyInput));
 
         // The last entry is still half written when the turn ends.
         yield* fileSystem.writeFileString(
           sourcePath,
           `${[...beforeCut, afterCut[0]].join("\n")}\n${afterCut[1]!.slice(0, 40)}`,
         );
-        const applied = yield* runtime.applyPreparedCompaction!({ providerThread, prepared });
+        const applied = yield* runtime.applyPreparedCompaction!(applyInput);
         assert.equal(applied?.id, providerThread.id);
         assert.equal(applied?.nativeThreadRef?.nativeId, prepared.nativeThreadId);
         const copy = (yield* fileSystem.readFileString(
@@ -3339,6 +3431,61 @@ describe("ClaudeAdapterV2 background compaction", () => {
           providerThreadTurns: [],
         });
         assert.equal(rolledBack.providerThread.nativeConversationHeadRef?.nativeId, tail[2].uuid);
+
+        // Each later switch copies from the one before, so the cursor is several copies back.
+        let newest = { sessionId: prepared.nativeThreadId, uuid: tail[2].uuid };
+        for (let hop = 1; hop <= 5; hop++) {
+          const copy = {
+            sessionId: `33333333-3333-4333-8333-${String(hop).padStart(12, "0")}`,
+            uuid: `cccccccc-0000-4000-8000-${String(hop).padStart(12, "0")}`,
+          };
+          yield* fileSystem.writeFileString(
+            NodePath.join(projectDir, `${copy.sessionId}.jsonl`),
+            `${JSON.stringify({
+              type: "assistant",
+              uuid: copy.uuid,
+              parentUuid: null,
+              sessionId: copy.sessionId,
+              cwd: "/workspace",
+              isSidechain: false,
+              timestamp: "2026-12-10T00:00:00.000Z",
+              message: { role: "assistant", content: [{ type: "text", text: "done" }] },
+              forkedFrom: { sessionId: newest.sessionId, messageUuid: newest.uuid },
+            })}\n`,
+          );
+          newest = copy;
+        }
+        const rolledBackAfterSwitches = yield* runtime.rollbackThread({
+          providerThread: {
+            ...applied!,
+            nativeThreadRef: { ...applied!.nativeThreadRef!, nativeId: newest.sessionId },
+          },
+          target: {
+            type: "provider_turn",
+            checkpointId: CheckpointId.make("checkpoint-bg-compaction"),
+            appRunOrdinal: 1,
+            providerTurn: {
+              id: ProviderTurnId.make("provider-turn-bg-compaction"),
+              providerThreadId: providerThread.id,
+              nodeId: NodeId.make("node-bg-compaction"),
+              runAttemptId: RunAttemptId.make("attempt-claude-bg-compaction"),
+              nativeTurnRef: {
+                driver: ClaudeAdapterV2.CLAUDE_PROVIDER,
+                nativeId: uuid(6),
+                strength: "weak",
+              },
+              ordinal: 1,
+              status: "completed",
+              startedAt: now,
+              completedAt: now,
+            },
+          },
+          providerThreadTurns: [],
+        });
+        assert.equal(
+          rolledBackAfterSwitches.providerThread.nativeConversationHeadRef?.nativeId,
+          newest.uuid,
+        );
       }).pipe(
         Effect.provide(
           Layer.mergeAll(
