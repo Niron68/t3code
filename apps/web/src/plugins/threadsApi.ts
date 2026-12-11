@@ -1,10 +1,25 @@
-import type { PluginProject, PluginThread, PluginThreadStatus } from "@t3tools/plugin-sdk/web";
+import type {
+  PluginProject,
+  PluginThread,
+  PluginThreadCreateInput,
+  PluginThreadStatus,
+} from "@t3tools/plugin-sdk/web";
+import type { StartThreadTurnInput } from "@t3tools/client-runtime/operations";
+import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type {
   EnvironmentProject,
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/models";
 import { resolveThreadListRowStatus } from "@t3tools/client-runtime/state/thread-status";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import {
+  DEFAULT_RUNTIME_MODE,
+  EnvironmentId,
+  type MessageId,
+  type ModelSelection,
+  ProjectId,
+  ThreadId,
+} from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
 
 import type { AppRouter } from "../router";
 import { appAtomRegistry } from "../rpc/atomRegistry";
@@ -15,7 +30,10 @@ import {
   useProjects,
   useThreadShells,
 } from "../state/entities";
-import { environmentThreadShells } from "../state/threads";
+import { newMessageId, newThreadId } from "../lib/utils";
+import { resolveNewThreadModelSelectionFor } from "../lib/seedDraftModelSelection";
+import { environmentThreadShells, threadEnvironment } from "../state/threads";
+import { hasLiveOperateGrant } from "../state/use-orchestration-command";
 import { buildThreadRouteParams } from "../threadRoutes";
 
 export function toPluginThread(shell: EnvironmentThreadShell): PluginThread {
@@ -105,4 +123,90 @@ export function makePluginStorage(pluginId: string) {
       }
     },
   };
+}
+
+/** Base of a new worktree when the plugin names none: the remote's default branch. */
+export const DEFAULT_PLUGIN_WORKTREE_BASE = "origin/HEAD";
+
+export function toStartTurnInput(
+  input: PluginThreadCreateInput,
+  ctx: {
+    readonly threadId: ThreadId;
+    readonly messageId: MessageId;
+    readonly modelSelection: ModelSelection;
+    readonly workspaceRoot: string;
+    readonly now: string;
+  },
+): StartThreadTurnInput {
+  const interactionMode = input.interactionMode ?? "default";
+  const workspace = input.workspace;
+  const existing = workspace.kind === "existing" ? workspace : null;
+  return {
+    threadId: ctx.threadId,
+    message: { messageId: ctx.messageId, role: "user", text: input.message, attachments: [] },
+    modelSelection: ctx.modelSelection,
+    runtimeMode: DEFAULT_RUNTIME_MODE,
+    interactionMode,
+    dispatchMode: "start",
+    createdAt: ctx.now,
+    bootstrap: {
+      createThread: {
+        projectId: ProjectId.make(input.projectId),
+        title: input.title,
+        modelSelection: ctx.modelSelection,
+        runtimeMode: DEFAULT_RUNTIME_MODE,
+        interactionMode,
+        branch: existing?.branch ?? null,
+        worktreePath: existing?.worktreePath ?? null,
+        createdAt: ctx.now,
+      },
+      ...(workspace.kind === "worktree"
+        ? {
+            prepareWorktree: {
+              projectCwd: ctx.workspaceRoot,
+              baseBranch: workspace.baseRef ?? DEFAULT_PLUGIN_WORKTREE_BASE,
+              ...(workspace.branch === undefined ? {} : { branch: workspace.branch }),
+            },
+            runSetupScript: true,
+          }
+        : {}),
+    },
+  };
+}
+
+/** Creates a thread and sends its first message; the caller opens it. */
+export async function createPluginThread(
+  input: PluginThreadCreateInput,
+  deps: { readonly permitted?: (environmentId: EnvironmentId) => boolean } = {},
+): Promise<{ environmentId: string; threadId: string }> {
+  const environmentId = EnvironmentId.make(input.environmentId);
+  const permitted = deps.permitted ?? hasLiveOperateGrant;
+  if (!permitted(environmentId)) {
+    throw new Error("This connection has no permission to start threads.");
+  }
+  const project = readProjects().find(
+    (entry) => entry.environmentId === input.environmentId && entry.id === input.projectId,
+  );
+  if (project === undefined) throw new Error(`Unknown project ${input.projectId}.`);
+  const modelSelection = resolveNewThreadModelSelectionFor({
+    environmentId,
+    projectId: ProjectId.make(input.projectId),
+  });
+  if (modelSelection === null) throw new Error("No model is configured for this project.");
+  const threadId = newThreadId();
+  const result = await runAtomCommand(appAtomRegistry, threadEnvironment.startTurn, {
+    environmentId,
+    input: toStartTurnInput(input, {
+      threadId,
+      messageId: newMessageId(),
+      modelSelection,
+      workspaceRoot: project.workspaceRoot,
+      now: new Date().toISOString(),
+    }),
+  });
+  if (result._tag === "Failure") {
+    const error = Cause.squash(result.cause);
+    throw new Error(error instanceof Error ? error.message : String(error));
+  }
+  return { environmentId: input.environmentId, threadId };
 }

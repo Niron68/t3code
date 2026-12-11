@@ -22,7 +22,7 @@ const ORCHESTRATION_OPERATE_DENIED_MESSAGE = msg(
 );
 
 // Module scope: React Compiler cannot reorder an inline arrow used as a parameter default.
-function hasLiveOperateGrant(environmentId: EnvironmentId): boolean {
+export function hasLiveOperateGrant(environmentId: EnvironmentId): boolean {
   return readEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
 }
 

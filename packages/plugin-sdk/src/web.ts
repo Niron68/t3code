@@ -50,6 +50,24 @@ export interface PluginProject {
   readonly workspaceRoot: string;
 }
 
+/** Where a new thread works. */
+export type PluginWorkspace =
+  | { readonly kind: "root" }
+  /** A new git worktree from `baseRef` (default `origin/HEAD`), on `branch` when given. */
+  | { readonly kind: "worktree"; readonly baseRef?: string; readonly branch?: string }
+  /** A worktree that already exists, such as another thread's. */
+  | { readonly kind: "existing"; readonly worktreePath: string; readonly branch: string | null };
+
+export interface PluginThreadCreateInput {
+  readonly environmentId: string;
+  readonly projectId: string;
+  readonly title: string;
+  /** The first message, sent right away. */
+  readonly message: string;
+  readonly workspace: PluginWorkspace;
+  readonly interactionMode?: "default" | "plan";
+}
+
 /** An app component; render it with `React.createElement`. */
 export type PluginUiComponent = React.ElementType<any>;
 
@@ -93,6 +111,13 @@ export interface PluginWebApi {
     readonly useThreads: () => ReadonlyArray<PluginThread>;
     /** Shows a thread. */
     readonly open: (ref: { readonly environmentId: string; readonly threadId: string }) => void;
+    /**
+     * Creates a thread with the project's default model and sends its first message. Rejects
+     * when this connection may not start threads. Does not open it.
+     */
+    readonly create: (
+      input: PluginThreadCreateInput,
+    ) => Promise<{ readonly environmentId: string; readonly threadId: string }>;
   };
   readonly projects: {
     readonly list: () => ReadonlyArray<PluginProject>;

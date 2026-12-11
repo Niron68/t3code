@@ -1,4 +1,4 @@
-import type { ScopedProjectRef } from "@t3tools/contracts";
+import type { ModelSelection, ScopedProjectRef } from "@t3tools/contracts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 
@@ -34,4 +34,32 @@ export function seedDraftModelSelection(draftId: DraftId, projectRef: ScopedProj
   });
   const selection = resolution.fallback ? resolution.selection : defaultSelection;
   if (selection) store.setModelSelection(draftId, selection, { replaceOptions: true });
+}
+
+/**
+ * The model a new thread in this project starts with, as the new-thread flow picks it, for
+ * threads started without a composer (plugins). Null when the project and server name none.
+ */
+export function resolveNewThreadModelSelectionFor(
+  projectRef: ScopedProjectRef,
+): ModelSelection | null {
+  const project = readProject(projectRef);
+  const settings = readEnvironment(projectRef.environmentId)?.serverConfig?.settings;
+  const providers = readEnvironmentProviders(projectRef.environmentId) ?? [];
+  const defaultSelection = settings
+    ? resolveProjectSettings(settings, projectRef.projectId, project ?? undefined).settings
+        .defaultModelSelection
+    : (project?.defaultModelSelection ?? null);
+  return resolveNewThreadModelSelection({
+    defaultSelection:
+      defaultSelection ??
+      (settings
+        ? resolveProjectDefaultProviderModelSelection(providers, settings, projectRef.projectId)
+        : null),
+    fallbackSelection: settings?.fallbackModelSelection ?? null,
+    providers,
+    ...(settings ? { settings } : {}),
+    projectId: projectRef.projectId,
+    now: Date.now(),
+  }).selection;
 }

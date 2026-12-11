@@ -19,6 +19,7 @@ import {
 import type { AppRouter } from "../router";
 import { pluginUi } from "./pluginUi";
 import {
+  createPluginThread,
   listPluginProjects,
   listPluginThreads,
   makePluginStorage,
@@ -88,6 +89,7 @@ function makeApi(plugin: StoredPlugin, router: AppRouter): PluginWebApi {
       subscribe: subscribePluginThreads,
       useThreads: usePluginThreads,
       open: (ref) => openPluginThread(router, ref),
+      create: (input) => createPluginThread(input),
     },
     projects: {
       list: listPluginProjects,

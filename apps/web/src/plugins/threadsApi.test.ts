@@ -4,7 +4,12 @@ import type {
 } from "@t3tools/client-runtime/state/models";
 import { describe, expect, it } from "vite-plus/test";
 
-import { toPluginProject, toPluginThread } from "./threadsApi";
+import {
+  createPluginThread,
+  toPluginProject,
+  toPluginThread,
+  toStartTurnInput,
+} from "./threadsApi";
 
 // Only the fields the mapper reads; the rest of a shell does not matter here.
 function shell(overrides: Partial<EnvironmentThreadShell>): EnvironmentThreadShell {
@@ -80,5 +85,97 @@ describe("toPluginProject", () => {
       title: "bakus-controller",
       workspaceRoot: "/home/x/bakus-controller",
     });
+  });
+});
+
+describe("toStartTurnInput", () => {
+  const ctx = {
+    threadId: "thread-9",
+    messageId: "message-9",
+    modelSelection: { instanceId: "claude", model: "opus" },
+    workspaceRoot: "/home/x/repo",
+    now: "2026-12-11T12:00:00.000Z",
+  } as const;
+  const base = {
+    environmentId: "env-1",
+    projectId: "project-1",
+    title: "Build · #938 Something",
+    message: "Implement it.",
+  } as const;
+
+  it("root uses createThread with no worktree", () => {
+    const input = toStartTurnInput({ ...base, workspace: { kind: "root" } }, ctx as never);
+    expect(input.bootstrap?.createThread).toMatchObject({
+      projectId: "project-1",
+      title: "Build · #938 Something",
+      branch: null,
+      worktreePath: null,
+      interactionMode: "default",
+    });
+    expect(input.bootstrap?.prepareWorktree).toBeUndefined();
+    expect(input.titleSeed).toBeUndefined();
+    expect(input.message.text).toBe("Implement it.");
+  });
+
+  it("worktree sets prepareWorktree with branch", () => {
+    const input = toStartTurnInput(
+      { ...base, workspace: { kind: "worktree", branch: "feature/task-938-x" } },
+      ctx as never,
+    );
+    expect(input.bootstrap?.prepareWorktree).toEqual({
+      projectCwd: "/home/x/repo",
+      baseBranch: "origin/HEAD",
+      branch: "feature/task-938-x",
+    });
+    expect(input.bootstrap?.runSetupScript).toBe(true);
+  });
+
+  it("worktree keeps a given base ref", () => {
+    const input = toStartTurnInput(
+      { ...base, workspace: { kind: "worktree", baseRef: "main" } },
+      ctx as never,
+    );
+    expect(input.bootstrap?.prepareWorktree?.baseBranch).toBe("main");
+  });
+
+  it("existing sets worktreePath and branch", () => {
+    const input = toStartTurnInput(
+      {
+        ...base,
+        workspace: { kind: "existing", worktreePath: "/w/938", branch: "feature/task-938-x" },
+      },
+      ctx as never,
+    );
+    expect(input.bootstrap?.createThread).toMatchObject({
+      worktreePath: "/w/938",
+      branch: "feature/task-938-x",
+    });
+    expect(input.bootstrap?.prepareWorktree).toBeUndefined();
+  });
+
+  it("sets plan interactionMode", () => {
+    const input = toStartTurnInput(
+      { ...base, workspace: { kind: "root" }, interactionMode: "plan" },
+      ctx as never,
+    );
+    expect(input.interactionMode).toBe("plan");
+    expect(input.bootstrap?.createThread?.interactionMode).toBe("plan");
+  });
+});
+
+describe("createPluginThread", () => {
+  it("rejects without operate permission", async () => {
+    await expect(
+      createPluginThread(
+        {
+          environmentId: "env-1",
+          projectId: "project-1",
+          title: "t",
+          message: "m",
+          workspace: { kind: "root" },
+        },
+        { permitted: () => false },
+      ),
+    ).rejects.toThrow(/permission/);
   });
 });
