@@ -112,7 +112,7 @@ export interface PluginWebApi {
     /** Shows a thread. */
     readonly open: (ref: { readonly environmentId: string; readonly threadId: string }) => void;
     /**
-     * Creates a thread with the project's default model and sends its first message. Rejects
+     * Creates a thread with the project's default model and runtime mode, and sends its first message. Rejects
      * when this connection may not start threads. Does not open it.
      */
     readonly create: (

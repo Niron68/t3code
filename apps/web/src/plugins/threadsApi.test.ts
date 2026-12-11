@@ -93,6 +93,7 @@ describe("toStartTurnInput", () => {
     threadId: "thread-9",
     messageId: "message-9",
     modelSelection: { instanceId: "claude", model: "opus" },
+    runtimeMode: "approval-required",
     workspaceRoot: "/home/x/repo",
     now: "2026-12-11T12:00:00.000Z",
   } as const;
@@ -151,6 +152,12 @@ describe("toStartTurnInput", () => {
       branch: "feature/task-938-x",
     });
     expect(input.bootstrap?.prepareWorktree).toBeUndefined();
+  });
+
+  it("uses the project's runtime mode", () => {
+    const input = toStartTurnInput({ ...base, workspace: { kind: "root" } }, ctx as never);
+    expect(input.runtimeMode).toBe("approval-required");
+    expect(input.bootstrap?.createThread?.runtimeMode).toBe("approval-required");
   });
 
   it("sets plan interactionMode", () => {
