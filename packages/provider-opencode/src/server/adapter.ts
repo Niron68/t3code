@@ -4204,11 +4204,19 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
               );
             }
             const copy = yield* readSession(prepared.nativeThreadId);
-            // A message the source gained since the tail was read would be lost by the switch.
-            const sourceNow = yield* readMessages(sourceId);
+            // Anything the source gained, changed or rewound since it was read would be lost or
+            // undone by the switch.
+            const [sourceSession, sourceNow] = yield* Effect.all(
+              [readSession(sourceId), readMessages(sourceId)],
+              { concurrency: "unbounded" },
+            );
             if (
+              sourceSession.revert !== undefined ||
               sourceNow.length !== sourceMessages.length ||
-              sourceNow.some((message, index) => message.info.id !== sourceMessages[index]?.info.id)
+              sourceNow.some(
+                (message, index) => message.info.id !== sourceMessages[index]?.info.id,
+              ) ||
+              renderOpenCodeCompactionTail(sourceNow.slice(cutIndex + 1)) !== tailText
             ) {
               return null;
             }
