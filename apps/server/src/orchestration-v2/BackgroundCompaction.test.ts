@@ -171,6 +171,8 @@ describe("invalidatesBackgroundCompaction", () => {
       }),
       event("provider-session.updated", { id: source.providerSessionId, status: "stopped" }),
       event("provider-session.updated", { id: source.providerSessionId, status: "error" }),
+      // Stop or Force stop, which can keep the session alive for a queued follow-up.
+      event("run.updated", run(2, { status: "interrupted" })),
     ];
     for (const movedOn of moved) {
       expect(invalidatesBackgroundCompaction(source, movedOn), movedOn.type).toBe(true);
@@ -190,6 +192,11 @@ describe("invalidatesBackgroundCompaction", () => {
         detachedAt: now,
       }),
       event("provider-session.updated", { id: source.providerSessionId, status: "running" }),
+      event("run.updated", run(2, { status: "completed" })),
+      event(
+        "run.updated",
+        run(2, { status: "interrupted", providerThreadId: ProviderThreadId.make("other") }),
+      ),
     ];
     for (const kept of unchanged) {
       expect(invalidatesBackgroundCompaction(source, kept), kept.type).toBe(false);

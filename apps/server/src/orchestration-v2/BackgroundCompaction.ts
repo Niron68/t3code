@@ -81,6 +81,11 @@ export function invalidatesBackgroundCompaction(
         return true;
       case "provider-session.updated":
         return event.payload.status === "stopped" || event.payload.status === "error";
+      case "run.updated":
+        return (
+          event.payload.providerThreadId === source.providerThreadId &&
+          event.payload.status === "interrupted"
+        );
       default:
         return false;
     }
@@ -115,6 +120,12 @@ export function invalidatesBackgroundCompaction(
       return (
         event.payload.id === source.providerSessionId &&
         (event.payload.status === "stopped" || event.payload.status === "error")
+      );
+    // Stop and Force stop interrupt the run; Force stop can keep the session for a queued run.
+    case "run.updated":
+      return (
+        event.payload.providerThreadId === source.providerThreadId &&
+        event.payload.status === "interrupted"
       );
     case "thread.archived":
     case "thread.deleted":

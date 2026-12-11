@@ -188,6 +188,9 @@ export const make = Effect.gen(function* () {
       readonly unsupported: Set<ProviderThreadId>;
       readonly failed: Map<ProviderThreadId, RunAttemptId>;
     }) {
+      // The reservation exists now, so turning the flag off from here on drops it; an earlier
+      // turn-off found nothing to drop.
+      if (!(yield* enabled)) return;
       const runId =
         input.runId ??
         (yield* projections.getThreadRecords(input.threadId, ["attempts"], {
