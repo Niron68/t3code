@@ -492,6 +492,8 @@ export function shellInvocations(
     return ["true", ":"].includes(words[0] ?? "") ? true : words[0] === "false" ? false : undefined;
   };
   const commandTokens = tokens(command.replace(/(^|\n)[ \t]*#[^\n]*/g, "$1"));
+  let commandEnd = commandTokens.length;
+  while (commandEnd > 0 && /^[;\n]$/.test(commandTokens[commandEnd - 1]!)) commandEnd--;
   let tokenIndex = 0;
   const functions = shell.functions;
   const listTokens = () => {
@@ -601,17 +603,18 @@ export function shellInvocations(
     if (!active || exited || !words.length || reachable === false) return;
     const list = listTokens();
     currentUnmasked = !list.includes("||") && words[0] !== "!";
-    // The call's exit status is the last command's; an action followed by `;` or `&` doesn't own it.
-    // A command piped into another doesn't own the pipeline's status either.
-    currentSequenced =
-      commandTokens[tokenIndex] === "|" ||
-      commandTokens.slice(tokenIndex).some((t) => /^[;\n&]$/.test(t));
+    // The call's exit status is the last command's; a later command, `&`, or `|` takes ownership,
+    // while terminal `;`/`\n` separators do not.
+    const followedBySeparator = commandTokens
+      .slice(tokenIndex, commandEnd)
+      .some((t) => /^[;\n&]$/.test(t));
+    currentSequenced = commandTokens[tokenIndex] === "|" || followedBySeparator;
     const finalAndSuccess =
       succeeded &&
       gate === "&&" &&
       currentUnmasked &&
       !commandTokens.some((t) => /^(?:if|for|while|until|then|else|fi|do|done)$/.test(t)) &&
-      !commandTokens.slice(tokenIndex).some((t) => /^[;\n&]$/.test(t));
+      !followedBySeparator;
     currentCertain = certain && (reachable === true || finalAndSuccess);
     // A list's status is known only when this command certainly ran, or when its own result
     // decides the list either way (`x && false`, `x || true`).
