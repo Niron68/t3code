@@ -3890,29 +3890,44 @@ describe("OpenCodeAdapterV2", () => {
     }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, McpProviderSessions.layer))),
   );
 
-  it.effect("keeps the source when it gains a message while the copy is being written", () =>
-    Effect.gen(function* () {
-      let gainMessage = () => {};
-      const harness = yield* makeBackgroundCompactionHarness("late-message", {
-        source: BACKGROUND_COMPACTION_SOURCE,
-        copy: compactedCopy("copy", 4),
-        // Another client's message lands and the source is idle again before the switch.
-        onPrompt: async () => gainMessage(),
-      });
-      gainMessage = () =>
-        harness.sessions.set(harness.sourceId, [
-          ...BACKGROUND_COMPACTION_SOURCE,
-          nativeUser("msg-5", "one more thing"),
-        ]);
+  // Another client changes the source, which is idle again before the switch.
+  it.effect.each(["gains a message", "rewrites a message", "rewinds"] as const)(
+    "keeps the source when it %s while the copy is being written",
+    (change) =>
+      Effect.gen(function* () {
+        const tailMessage = nativeAssistant("msg-5", [{ type: "text", text: "first answer" }]);
+        const source = [...BACKGROUND_COMPACTION_SOURCE, tailMessage];
+        let changeSource = () => {};
+        const fixture = {
+          source,
+          copy: compactedCopy("copy", 4),
+          sourceRevert: false,
+          onPrompt: async () => changeSource(),
+        };
+        const harness = yield* makeBackgroundCompactionHarness(`late-${change}`, fixture);
+        changeSource = () => {
+          if (change === "rewinds") fixture.sourceRevert = true;
+          else
+            harness.sessions.set(
+              harness.sourceId,
+              change === "gains a message"
+                ? [...source, nativeUser("msg-6", "one more thing")]
+                : [
+                    ...BACKGROUND_COMPACTION_SOURCE,
+                    { ...tailMessage, parts: [{ type: "text", text: "rewritten answer" }] },
+                  ],
+            );
+        };
 
-      const moved = yield* harness.runtime.applyPreparedCompaction!({
-        providerThread: harness.providerThread,
-        prepared: harness.prepared,
-        modelSelection: harness.modelSelection,
-      });
+        const moved = yield* harness.runtime.applyPreparedCompaction!({
+          providerThread: harness.providerThread,
+          prepared: harness.prepared,
+          modelSelection: harness.modelSelection,
+        });
 
-      assert.isNull(moved);
-    }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, McpProviderSessions.layer))),
+        assert.equal(harness.calls.prompt.length, 1);
+        assert.isNull(moved);
+      }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, McpProviderSessions.layer))),
   );
 
   it.effect("keeps the source when its work arrives while the copy is being written", () =>
