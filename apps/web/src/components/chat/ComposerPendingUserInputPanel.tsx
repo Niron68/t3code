@@ -267,9 +267,9 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
           ) : (
             <span
               className="min-w-0 flex-1 truncate text-muted-foreground"
-              dir={textDirection(activeQuestion.header)}
+              dir={textDirection(questionTopic(activeQuestion.header))}
             >
-              {activeQuestion.header ||
+              {questionTopic(activeQuestion.header) ||
                 (providerLabel
                   ? gt`${{ provider: providerLabel }} needs an answer`
                   : gt`The agent needs an answer`)}
@@ -428,4 +428,9 @@ function answerBoxShortcutDigit(event: globalThis.KeyboardEvent): number {
   if (optionDigit && isMac && /^[!-/:-~]$/.test(event.key)) return Number.NaN;
   const match = /^Digit([1-9])$/.exec(event.code);
   return match ? Number(match[1]) : Number.NaN;
+}
+
+// Providers with no topic send "Question" or "Question 2" as the header; that is not a topic.
+function questionTopic(header: string): string {
+  return /^question(\s+\d+)?$/i.test(header.trim()) ? "" : header;
 }
