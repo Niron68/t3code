@@ -16,7 +16,18 @@ import {
   pendingPluginNavigationStore,
   setActivePlugin,
 } from "./registry";
+import type { AppRouter } from "../router";
 import { pluginUi } from "./pluginUi";
+import {
+  listPluginProjects,
+  listPluginThreads,
+  makePluginStorage,
+  openPluginThread,
+  subscribePluginProjects,
+  subscribePluginThreads,
+  usePluginProjects,
+  usePluginThreads,
+} from "./threadsApi";
 import { readStoredPlugins, type StoredPlugin } from "./storage";
 
 const PLUGIN_WEB_API_VERSION = 1;
@@ -48,7 +59,7 @@ function installGlobal(): void {
   };
 }
 
-function makeApi(plugin: StoredPlugin): PluginWebApi {
+function makeApi(plugin: StoredPlugin, router: AppRouter): PluginWebApi {
   const prefix = `[plugin:${plugin.pluginId}]`;
   return {
     id: plugin.pluginId,
@@ -72,6 +83,18 @@ function makeApi(plugin: StoredPlugin): PluginWebApi {
         }),
     },
     ui: pluginUi,
+    threads: {
+      list: listPluginThreads,
+      subscribe: subscribePluginThreads,
+      useThreads: usePluginThreads,
+      open: (ref) => openPluginThread(router, ref),
+    },
+    projects: {
+      list: listPluginProjects,
+      subscribe: subscribePluginProjects,
+      useProjects: usePluginProjects,
+    },
+    storage: makePluginStorage(plugin.pluginId),
     slots: {
       add: (slot, component) => addPluginSlot({ pluginId: plugin.pluginId, slot, component }),
     },
@@ -154,7 +177,7 @@ function evaluateBundle(plugin: StoredPlugin): PluginWebDefinition | undefined {
   }
 }
 
-async function activate(plugin: StoredPlugin): Promise<void> {
+async function activate(plugin: StoredPlugin, router: AppRouter): Promise<void> {
   const report = (status: "active" | "error", error?: string) =>
     setActivePlugin({
       key: plugin.key,
@@ -175,7 +198,7 @@ async function activate(plugin: StoredPlugin): Promise<void> {
   }
   try {
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const activation = Promise.resolve(definition.activate(makeApi(plugin)));
+    const activation = Promise.resolve(definition.activate(makeApi(plugin, router)));
     const finished = await Promise.race([
       activation.then(() => true),
       new Promise<false>((resolve) => {
@@ -201,13 +224,13 @@ async function activate(plugin: StoredPlugin): Promise<void> {
 let booted: Promise<void> | undefined;
 
 /** Runs every enabled plugin this device stored, before the app's first render. */
-export function bootPlugins(): Promise<void> {
+export function bootPlugins(router: AppRouter): Promise<void> {
   booted ??= (async () => {
     installGlobal();
     try {
       const plugins = (await readStoredPlugins()).filter((plugin) => plugin.enabled);
       for (const plugin of plugins.toSorted((a, b) => a.key.localeCompare(b.key))) {
-        await activate(plugin);
+        await activate(plugin, router);
       }
     } catch (error) {
       console.error("[plugins] Boot failed; starting without plugins.", error);

@@ -45,7 +45,7 @@ export const startup = Promise.all([
   // Chained so settings have usually hydrated; English resolves without a chunk load.
   initialRouteLoad.then(whenLocaleReady),
   // Plugins register component overrides before the first render.
-  bootPlugins(),
+  bootPlugins(router),
 ])
   .then(([ManagedAuthShell]) => {
     // Route chunk failures resolve router.load() and surface later through the error boundary.

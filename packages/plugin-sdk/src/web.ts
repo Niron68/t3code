@@ -26,6 +26,30 @@ export type PluginThreadStatus =
   | "limited"
   | "ready";
 
+/** A thread as plugins see it. */
+export interface PluginThread {
+  readonly environmentId: string;
+  readonly id: string;
+  readonly projectId: string;
+  readonly title: string;
+  readonly branch: string | null;
+  readonly worktreePath: string | null;
+  readonly status: PluginThreadStatus;
+  /** Archived or deleted. */
+  readonly archived: boolean;
+  readonly settled: boolean;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+}
+
+/** A project as plugins see it. */
+export interface PluginProject {
+  readonly environmentId: string;
+  readonly id: string;
+  readonly title: string;
+  readonly workspaceRoot: string;
+}
+
 /** An app component; render it with `React.createElement`. */
 export type PluginUiComponent = React.ElementType<any>;
 
@@ -61,6 +85,26 @@ export interface PluginWebApi {
   readonly apiVersion: number;
   readonly React: typeof React;
   readonly ui: PluginUi;
+  readonly threads: {
+    /** Every thread of every connected environment, archived ones included. */
+    readonly list: () => ReadonlyArray<PluginThread>;
+    readonly subscribe: (listener: (threads: ReadonlyArray<PluginThread>) => void) => () => void;
+    /** A hook: the threads, re-rendering when they change. */
+    readonly useThreads: () => ReadonlyArray<PluginThread>;
+    /** Shows a thread. */
+    readonly open: (ref: { readonly environmentId: string; readonly threadId: string }) => void;
+  };
+  readonly projects: {
+    readonly list: () => ReadonlyArray<PluginProject>;
+    readonly subscribe: (listener: (projects: ReadonlyArray<PluginProject>) => void) => () => void;
+    readonly useProjects: () => ReadonlyArray<PluginProject>;
+  };
+  /** Values kept on this device for this plugin (JSON, in localStorage). */
+  readonly storage: {
+    readonly get: <T = unknown>(key: string) => T | undefined;
+    /** `undefined` removes the value. */
+    readonly set: (key: string, value: unknown) => void;
+  };
   readonly components: {
     /**
      * Replace or wrap an app component by `<path under apps/web/src>#<Name>`, such as
