@@ -109,8 +109,16 @@ export interface PluginWebApi {
     readonly subscribe: (listener: (threads: ReadonlyArray<PluginThread>) => void) => () => void;
     /** A hook: the threads, re-rendering when they change. */
     readonly useThreads: () => ReadonlyArray<PluginThread>;
-    /** Shows a thread. */
-    readonly open: (ref: { readonly environmentId: string; readonly threadId: string }) => void;
+    /**
+     * Shows a thread. `reveal: false` keeps the threads list where it is, for a thread opened from
+     * the plugin's own list.
+     */
+    readonly open: (
+      ref: { readonly environmentId: string; readonly threadId: string },
+      options?: { readonly reveal?: boolean },
+    ) => void;
+    /** A hook: the thread the app shows, or null on any other page. */
+    readonly useActive: () => { readonly environmentId: string; readonly threadId: string } | null;
     /**
      * Creates a thread with the project's default model and runtime mode, and sends its first message. Rejects
      * when this connection may not start threads. Does not open it.

@@ -22,6 +22,8 @@ import {
 } from "@t3tools/contracts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as Cause from "effect/Cause";
+import { useParams } from "@tanstack/react-router";
+import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 
 import type { AppRouter } from "../router";
 import { appAtomRegistry } from "../rpc/atomRegistry";
@@ -37,6 +39,7 @@ import { resolveNewThreadModelSelectionFor } from "../lib/seedDraftModelSelectio
 import { readEnvironment } from "../state/environments";
 import { environmentThreadShells, threadEnvironment } from "../state/threads";
 import { hasLiveOperateGrant } from "../state/use-orchestration-command";
+import { markInPlaceReveal } from "./inPlaceReveal";
 import { buildThreadRouteParams } from "../threadRoutes";
 
 export function toPluginThread(shell: EnvironmentThreadShell): PluginThread {
@@ -95,14 +98,29 @@ export function usePluginProjects(): PluginProject[] {
 export function openPluginThread(
   router: AppRouter,
   ref: { readonly environmentId: string; readonly threadId: string },
+  options?: { readonly reveal?: boolean },
 ): void {
+  const threadRef = scopeThreadRef(
+    EnvironmentId.make(ref.environmentId),
+    ThreadId.make(ref.threadId),
+  );
+  // Opened from the plugin's own list: the threads list stays where it is.
+  if (options?.reveal === false) markInPlaceReveal(scopedThreadKey(threadRef));
   void router.navigate({
     to: "/$environmentId/$threadId",
-    params: buildThreadRouteParams({
-      environmentId: EnvironmentId.make(ref.environmentId),
-      threadId: ThreadId.make(ref.threadId),
-    }),
+    params: buildThreadRouteParams(threadRef),
   });
+}
+
+/** The thread the app shows, or null on any other page. */
+export function usePluginActiveThread(): { environmentId: string; threadId: string } | null {
+  const params = useParams({ strict: false }) as {
+    readonly environmentId?: string;
+    readonly threadId?: string;
+  };
+  return params.environmentId && params.threadId
+    ? { environmentId: params.environmentId, threadId: params.threadId }
+    : null;
 }
 
 /** Per-device values a plugin keeps for itself, such as which of its sections are open. */

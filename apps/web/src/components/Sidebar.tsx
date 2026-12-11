@@ -1,3 +1,4 @@
+import { isInPlaceReveal } from "../plugins/inPlaceReveal";
 import { PluginSlot } from "../plugins/PluginSlot";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
@@ -1190,7 +1191,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       : scopedThreadKey(resolveListedAncestorThreadRef(routeThreadRef, threads));
   // The open draft's first send names its thread in place; a finalized draft reached by
   // navigation resolves through its redirect instead, and still reveals.
-  const routeKeyInPlace = routeDraftThread?.promotedTo != null;
+  // A plugin that opened the thread from its own list keeps the threads list where it is.
+  const routeKeyInPlace =
+    routeDraftThread?.promotedTo != null || isInPlaceReveal(routeRowThreadKey);
   // An unsent draft or a utility page such as Pull Requests lists no row but is
   // still a route, so returning to the previous thread counts as a new route;
   // null is left for Settings' gap.

@@ -6,10 +6,17 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   createPluginThread,
+  openPluginThread,
   toPluginProject,
   toPluginThread,
   toStartTurnInput,
 } from "./threadsApi";
+import { isInPlaceReveal } from "./inPlaceReveal";
+import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+
+const keyOf = (environmentId: string, threadId: string) =>
+  scopedThreadKey(scopeThreadRef(EnvironmentId.make(environmentId), ThreadId.make(threadId)));
 
 // Only the fields the mapper reads; the rest of a shell does not matter here.
 function shell(overrides: Partial<EnvironmentThreadShell>): EnvironmentThreadShell {
@@ -184,5 +191,19 @@ describe("createPluginThread", () => {
         { permitted: () => false },
       ),
     ).rejects.toThrow(/permission/);
+  });
+});
+
+describe("openPluginThread", () => {
+  const router = { navigate: () => Promise.resolve() } as never;
+
+  it("marks the thread so the sidebar does not reveal it when reveal is false", () => {
+    openPluginThread(router, { environmentId: "env-a", threadId: "thread-a" }, { reveal: false });
+    expect(isInPlaceReveal(keyOf("env-a", "thread-a"))).toBe(true);
+  });
+
+  it("reveals by default", () => {
+    openPluginThread(router, { environmentId: "env-b", threadId: "thread-b" });
+    expect(isInPlaceReveal(keyOf("env-b", "thread-b"))).toBe(false);
   });
 });

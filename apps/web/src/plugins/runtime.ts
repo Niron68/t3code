@@ -26,6 +26,7 @@ import {
   openPluginThread,
   subscribePluginProjects,
   subscribePluginThreads,
+  usePluginActiveThread,
   usePluginProjects,
   usePluginThreads,
 } from "./threadsApi";
@@ -88,7 +89,8 @@ function makeApi(plugin: StoredPlugin, router: AppRouter): PluginWebApi {
       list: listPluginThreads,
       subscribe: subscribePluginThreads,
       useThreads: usePluginThreads,
-      open: (ref) => openPluginThread(router, ref),
+      open: (ref, options) => openPluginThread(router, ref, options),
+      useActive: usePluginActiveThread,
       create: (input) => createPluginThread(input),
     },
     projects: {
