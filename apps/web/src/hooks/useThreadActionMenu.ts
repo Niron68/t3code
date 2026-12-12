@@ -3,7 +3,7 @@ import {
   runPluginThreadAction,
   withPluginThreadActions,
 } from "../plugins/threadActions";
-import { liveDriverOf, toPluginThread } from "../plugins/threadsApi";
+import { liveDriverOf, toPluginThread } from "../plugins/pluginThread";
 import {
   joinableGroups,
   openThreadGroupDialog,

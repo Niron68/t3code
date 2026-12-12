@@ -1,7 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off - plugins are loaded with Node's own import(), and
-// the folder scan needs plain stat/readdir on code the person put in their T3 home.
-// @effect-diagnostics globalConsole:off globalConsoleInEffect:off - plugin code is plain
-// JavaScript with no Effect runtime; its log lines go to the server's output as they are.
+// oxlint-disable effecttsgo/node-builtin-import -- plugins load with Node's own import(), and the folder scan needs plain stat/readdir.
+// oxlint-disable effecttsgo/global-console, effecttsgo/global-console-in-effect -- plugin code has no Effect runtime; its log lines go to the server's output as they are.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
@@ -115,7 +113,7 @@ const errorText = (cause: unknown): string =>
 const within = <A>(work: Promise<A>, ms: number, what: string): Promise<A> => {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<never>((_, reject) => {
-    // @effect-diagnostics-next-line globalTimers:off -- plugin code runs on real time.
+    // oxlint-disable-next-line effecttsgo/global-timers -- plugin code runs on real time.
     timer = setTimeout(() => reject(new Error(`${what} did not finish within ${ms / 1000}s.`)), ms);
   });
   return Promise.race([work, late]).finally(() => clearTimeout(timer));

@@ -405,6 +405,8 @@ export default defineConfig({
       "apps/mobile/uniwind-types.d.ts",
       // These re-export nitrogen output, which exists only after a native prepare.
       "apps/mobile-nitro/Modules/**/*.nitro.ts",
+      // A standalone plugin project with its own dependencies, type checked by its own build.
+      "examples/plugins-src/**",
     ],
     plugins: [
       "eslint",

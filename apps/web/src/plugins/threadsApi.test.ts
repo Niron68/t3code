@@ -8,13 +8,13 @@ import {
   createPluginThread,
   openPluginThread,
   toPluginProject,
-  toPluginThread,
   toLaunchIdleInput,
   toSendInput,
   toStartTurnInput,
   toWorkspaceStrategy,
 } from "./threadsApi";
 import { isInPlaceReveal } from "./inPlaceReveal";
+import { toPluginThread } from "./pluginThread";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 

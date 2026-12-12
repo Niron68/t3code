@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- a Vite transform runs outside the Effect runtime.
+// oxlint-disable effecttsgo/node-builtin-import -- a Vite transform runs outside the Effect runtime.
 import * as NodePath from "node:path";
 
 import { parseSync, type Plugin } from "vite-plus";

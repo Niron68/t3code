@@ -8,7 +8,7 @@ A plugin lives on a server (`~/.t3/plugins/<id>`). Its server module runs in the
 
 ## Plugins run before the first render
 
-[runtime.ts](../../apps/web/src/plugins/runtime.ts) activates stored bundles from IndexedDB inside `main.tsx`'s startup, before any server connects, and the app waits for that at most 1.5 seconds. Anything a plugin needs during `activate` must come from the stored entry (hence the settings snapshot), not from an RPC. Bundles run as inline classic scripts because the desktop CSP allows `'unsafe-inline'` but not `eval` or `blob:` scripts.
+[boot.ts](../../apps/web/src/plugins/boot.ts) activates stored bundles from IndexedDB inside `main.tsx`'s startup, loading [runtime.ts](../../apps/web/src/plugins/runtime.ts) only when one is enabled, before any server connects, and the app waits for that at most 1.5 seconds. Anything a plugin needs during `activate` must come from the stored entry (hence the settings snapshot), not from an RPC. Bundles run as inline classic scripts because the desktop CSP allows `'unsafe-inline'` but not `eval` or `blob:` scripts.
 
 ## Component overrides
 
