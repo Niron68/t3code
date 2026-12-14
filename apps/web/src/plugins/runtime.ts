@@ -22,6 +22,7 @@ import { addPluginThreadAction } from "./threadActions";
 import {
   createPluginThread,
   sendPluginMessage,
+  linkPluginPullRequest,
   listPluginProjects,
   listPluginThreads,
   makePluginStorage,
@@ -96,6 +97,7 @@ function makeApi(plugin: StoredPlugin, router: AppRouter): PluginWebApi {
       create: (input) => createPluginThread(input),
       drafts: true,
       send: (input) => sendPluginMessage(input),
+      linkPullRequest: (input) => linkPluginPullRequest(input),
     },
     projects: {
       list: listPluginProjects,

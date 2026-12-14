@@ -8,6 +8,12 @@ import type {
   EnvironmentProject,
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/models";
+import { planThreadPullRequestMutation } from "@t3tools/client-runtime/thread-pull-request-compatibility";
+import {
+  threadPullRequestKeysEqual,
+  visibleThreadPullRequests,
+} from "@t3tools/client-runtime/thread-pull-requests";
+import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import {
   DEFAULT_RUNTIME_MODE,
   EnvironmentId,
@@ -35,6 +41,7 @@ import {
 import { newMessageId, newThreadId } from "../lib/utils";
 import { resolveNewThreadModelSelectionFor } from "../lib/seedDraftModelSelection";
 import { readEnvironment } from "../state/environments";
+import { environmentServerConfigsAtom } from "../state/server";
 import { environmentThreadShells, threadEnvironment } from "../state/threads";
 import { hasLiveOperateGrant } from "../state/use-orchestration-command";
 import { useComposerDraftStore } from "../composerDraftStore";
@@ -329,6 +336,48 @@ export async function sendPluginMessage(
       runtimeMode: shell.runtimeMode,
       interactionMode: shell.interactionMode,
     }),
+  });
+  if (result._tag === "Failure") {
+    const error = Cause.squash(result.cause);
+    throw new Error(error instanceof Error ? error.message : String(error));
+  }
+}
+
+/** Links a pull or merge request to a thread, as the Link pull request dialog does. */
+export async function linkPluginPullRequest(
+  input: { readonly environmentId: string; readonly threadId: string; readonly url: string },
+  deps: { readonly permitted?: (environmentId: EnvironmentId) => boolean } = {},
+): Promise<void> {
+  const environmentId = EnvironmentId.make(input.environmentId);
+  if (!(deps.permitted ?? hasLiveOperateGrant)(environmentId)) {
+    throw new Error("This connection has no permission to link pull requests.");
+  }
+  const shell = readThreadShells().find(
+    (thread) => thread.environmentId === input.environmentId && thread.id === input.threadId,
+  );
+  if (shell === undefined) throw new Error(`Unknown thread ${input.threadId}.`);
+  const parsed = sourceControlClients.parseChangeRequestUrl(input.url)?.link;
+  if (parsed === undefined) throw new Error(`Not a pull or merge request URL: ${input.url}`);
+  if (
+    visibleThreadPullRequests(shell.pullRequests ?? []).some((entry) =>
+      threadPullRequestKeysEqual(entry, parsed),
+    )
+  ) {
+    return;
+  }
+  const mutation = planThreadPullRequestMutation({
+    capabilities: appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId)?.environment
+      .capabilities,
+    threadId: shell.id,
+    reference: { ...parsed, url: input.url },
+    linked: true,
+  });
+  if (mutation === null || mutation.type !== "thread.pull-request.link") {
+    throw new Error("This environment does not support linking pull requests.");
+  }
+  const result = await runAtomCommand(appAtomRegistry, threadEnvironment.linkPullRequest, {
+    environmentId,
+    input: mutation.input,
   });
   if (result._tag === "Failure") {
     const error = Cause.squash(result.cause);

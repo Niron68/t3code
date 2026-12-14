@@ -47,6 +47,8 @@ export interface PluginThread {
   readonly updatedAt: string;
   /** The driver of the thread's provider (`claudeAgent`, `codex`, …), or null when unknown. */
   readonly provider: string | null;
+  /** URLs of the pull and merge requests linked to the thread (not the dismissed ones). */
+  readonly pullRequests?: ReadonlyArray<string>;
 }
 
 /** A project as plugins see it. */
@@ -158,6 +160,15 @@ export interface PluginWebApi {
       readonly environmentId: string;
       readonly threadId: string;
       readonly message: string;
+    }) => Promise<void>;
+    /**
+     * Links a pull or merge request to a thread, as the thread's Link pull request dialog does. Resolves at
+     * once when it is already linked; rejects when the environment cannot link that URL.
+     */
+    readonly linkPullRequest?: (input: {
+      readonly environmentId: string;
+      readonly threadId: string;
+      readonly url: string;
     }) => Promise<void>;
   };
   readonly projects: {

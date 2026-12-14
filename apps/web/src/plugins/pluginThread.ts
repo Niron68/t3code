@@ -1,6 +1,7 @@
 import type { PluginThread, PluginThreadStatus } from "@t3tools/plugin-sdk/web";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { resolveThreadListRowStatus } from "@t3tools/client-runtime/state/thread-status";
+import { visibleThreadPullRequests } from "@t3tools/client-runtime/thread-pull-requests";
 import { EnvironmentId } from "@t3tools/contracts";
 
 import { readEnvironmentProviders } from "../state/environments";
@@ -36,5 +37,6 @@ export function toPluginThread(
     createdAt: shell.createdAt,
     updatedAt: shell.updatedAt,
     provider: instanceId === null ? null : driverOf(instanceId),
+    pullRequests: visibleThreadPullRequests(shell.pullRequests ?? []).map((link) => link.url),
   };
 }
