@@ -23,6 +23,7 @@ import {
   createPluginThread,
   sendPluginMessage,
   linkPluginPullRequest,
+  settlePluginThread,
   listPluginProjects,
   listPluginThreads,
   makePluginStorage,
@@ -98,6 +99,7 @@ function makeApi(plugin: StoredPlugin, router: AppRouter): PluginWebApi {
       drafts: true,
       send: (input) => sendPluginMessage(input),
       linkPullRequest: (input) => linkPluginPullRequest(input),
+      settle: (input) => settlePluginThread(input),
     },
     projects: {
       list: listPluginProjects,

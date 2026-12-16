@@ -7,6 +7,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   createPluginThread,
   openPluginThread,
+  settlePluginThread,
   toPluginProject,
   toLaunchIdleInput,
   toSendInput,
@@ -191,6 +192,17 @@ describe("createPluginThread", () => {
           message: "m",
           workspace: { kind: "root" },
         },
+        { permitted: () => false },
+      ),
+    ).rejects.toThrow(/permission/);
+  });
+});
+
+describe("settlePluginThread", () => {
+  it("rejects without triage permission", async () => {
+    await expect(
+      settlePluginThread(
+        { environmentId: "env-1", threadId: "thread-1" },
         { permitted: () => false },
       ),
     ).rejects.toThrow(/permission/);

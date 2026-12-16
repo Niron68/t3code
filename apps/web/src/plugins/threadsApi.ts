@@ -43,7 +43,7 @@ import { resolveNewThreadModelSelectionFor } from "../lib/seedDraftModelSelectio
 import { readEnvironment } from "../state/environments";
 import { environmentServerConfigsAtom } from "../state/server";
 import { environmentThreadShells, threadEnvironment } from "../state/threads";
-import { hasLiveOperateGrant } from "../state/use-orchestration-command";
+import { hasLiveOperateGrant, threadTriagePermitted } from "../state/use-orchestration-command";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { markInPlaceReveal } from "./inPlaceReveal";
 import { buildThreadRouteParams } from "../threadRoutes";
@@ -336,6 +336,30 @@ export async function sendPluginMessage(
       runtimeMode: shell.runtimeMode,
       interactionMode: shell.interactionMode,
     }),
+  });
+  if (result._tag === "Failure") {
+    const error = Cause.squash(result.cause);
+    throw new Error(error instanceof Error ? error.message : String(error));
+  }
+}
+
+/** Settles a thread, as its Settle action does (without the Undo notice). */
+export async function settlePluginThread(
+  input: { readonly environmentId: string; readonly threadId: string },
+  deps: { readonly permitted?: (environmentId: EnvironmentId) => boolean } = {},
+): Promise<void> {
+  const environmentId = EnvironmentId.make(input.environmentId);
+  if (!(deps.permitted ?? threadTriagePermitted)(environmentId)) {
+    throw new Error("This connection has no permission to settle threads.");
+  }
+  const shell = readThreadShells().find(
+    (thread) => thread.environmentId === input.environmentId && thread.id === input.threadId,
+  );
+  if (shell === undefined) throw new Error(`Unknown thread ${input.threadId}.`);
+  if (toPluginThread(shell).settled) return;
+  const result = await runAtomCommand(appAtomRegistry, threadEnvironment.settle, {
+    environmentId,
+    input: { threadId: shell.id },
   });
   if (result._tag === "Failure") {
     const error = Cause.squash(result.cause);

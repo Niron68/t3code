@@ -170,6 +170,14 @@ export interface PluginWebApi {
       readonly threadId: string;
       readonly url: string;
     }) => Promise<void>;
+    /**
+     * Settles a thread, as its Settle action does: it leaves the active list until new activity wakes it.
+     * Resolves at once when it is already settled.
+     */
+    readonly settle?: (input: {
+      readonly environmentId: string;
+      readonly threadId: string;
+    }) => Promise<void>;
   };
   readonly projects: {
     readonly list: () => ReadonlyArray<PluginProject>;
