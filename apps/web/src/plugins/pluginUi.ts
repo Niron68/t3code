@@ -18,6 +18,7 @@ import { cn } from "../lib/utils";
 const DOT_CLASS: Record<ThreadListStatus, string> = {
   approval: "bg-amber-500 dark:bg-amber-300/90",
   input: "bg-indigo-500 dark:bg-indigo-300/90",
+  action: "bg-indigo-500 dark:bg-indigo-300/90",
   request: "bg-guest",
   connecting: "bg-sidebar-muted-foreground",
   reconnecting: "bg-sidebar-muted-foreground",

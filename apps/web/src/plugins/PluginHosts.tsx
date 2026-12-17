@@ -1,11 +1,10 @@
 import { useNavigate } from "@tanstack/react-router";
-import { msg, T } from "gt-react";
+import { getMessages, msg, T } from "gt-react";
 import { PuzzleIcon } from "lucide-react";
 import { createElement, type ReactNode, useEffect, useSyncExternalStore } from "react";
 
 import type { CommandPaletteActionItem } from "../components/CommandPalette.logic";
 import { WorkspacePageContainer } from "../components/WorkspacePageContainer";
-import { m } from "../i18n/messages";
 import { toastManager } from "../components/ui/toast";
 import { useEnvironments } from "../state/environments";
 import { PluginErrorBoundary, PluginSlot } from "./PluginSlot";
@@ -192,6 +191,7 @@ export function PluginAutoUpdateHost() {
           updated.push(current.name);
         }
         if (updated.length > 0 && !cancelled) {
+          const m = await getMessages();
           toastManager.add({
             type: "info",
             title: m(msg("Plugins updated")),

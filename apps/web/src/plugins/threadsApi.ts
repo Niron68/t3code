@@ -3,6 +3,7 @@ import type {
   LaunchIdleThreadInput,
   StartThreadTurnInput,
 } from "@t3tools/client-runtime/operations";
+import { useAtomValue } from "@effect/atom-react";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type {
   EnvironmentProject,
@@ -31,13 +32,7 @@ import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environ
 
 import type { AppRouter } from "../router";
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import {
-  readProjects,
-  readThreadShells,
-  subscribeProjects,
-  useProjects,
-  useThreadShells,
-} from "../state/entities";
+import { readProjects, readThreadShells, subscribeProjects, useProjects } from "../state/entities";
 import { newMessageId, newThreadId } from "../lib/utils";
 import { resolveNewThreadModelSelectionFor } from "../lib/seedDraftModelSelection";
 import { readEnvironment } from "../state/environments";
@@ -72,7 +67,7 @@ export function subscribePluginThreads(listener: (threads: PluginThread[]) => vo
 }
 
 export function usePluginThreads(): PluginThread[] {
-  return useThreadShells().map(toLivePluginThread);
+  return useAtomValue(environmentThreadShells.threadShellsAtom).map(toLivePluginThread);
 }
 
 export function listPluginProjects(): PluginProject[] {
