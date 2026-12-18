@@ -9,6 +9,7 @@ import { trackKeyboardLayout } from "./keyboardLayout";
 import { hasCloudPublicConfig, resolveCloudPublicConfig } from "./cloud/publicConfig";
 import { isElectron } from "./env";
 import { startAppServices } from "./appInit";
+import { bootPlugins } from "./plugins/boot";
 import { AppRoot } from "./AppRoot";
 import { whenLocaleReady } from "./i18n/runtime";
 import { chunkLoadState } from "./lib/chunkReloadGuard";
@@ -44,6 +45,8 @@ export const startup = Promise.all([
   managedAuthShellModule?.then((module) => module.default) ?? null,
   // Chained so settings have usually hydrated; English resolves without a chunk load.
   initialRouteLoad.then(whenLocaleReady),
+  // Plugins register component overrides before the first render.
+  bootPlugins(router),
 ])
   .then(([ManagedAuthShell]) => {
     // Route chunk failures resolve router.load() and surface later through the error boundary.

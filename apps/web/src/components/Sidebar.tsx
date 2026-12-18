@@ -1,3 +1,6 @@
+import { isInPlaceReveal } from "../plugins/inPlaceReveal";
+import { PluginSlot, usePluginSlotPresent } from "../plugins/PluginSlot";
+import { CollapsibleSectionHeader } from "./ui/collapsible-section-header";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { type M, msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { useSearchQueryHistoryStore } from "../searchQueryHistoryStore";
@@ -227,6 +230,7 @@ import {
   useThreadJumpHintsVisible,
   type SidebarListItem,
   type SidebarSection,
+  resolveThreadsSection,
 } from "./Sidebar.logic";
 import {
   createSidebarCollisionDetection,
@@ -998,6 +1002,9 @@ function readRouteThreadKey(router: AnyRouter): string | null {
   return ref === null ? null : scopedThreadKey(ref);
 }
 
+// Whether the threads list is folded under its header (shown when a plugin adds a section).
+const THREADS_COLLAPSED_STORAGE_KEY = "t3code:sidebar:threads-collapsed";
+
 export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReveal }) {
   const gt = useGT();
   const messages = useMessages();
@@ -1181,6 +1188,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     if (isMobile) setOpenMobile(false);
     openCommandPalette({ open: "add-project" });
   });
+  const hasPluginSections = usePluginSlotPresent("sidebar.sections");
+  const [threadsCollapsed, setThreadsCollapsed] = useLocalStorage(
+    THREADS_COLLAPSED_STORAGE_KEY,
+    false,
+    Schema.Boolean,
+  );
   const routeThreadRef = resolveActiveThreadRouteRef(
     routeTarget,
     routeDraftThread,
@@ -1210,6 +1223,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     canClearMissingScope: allProjectSnapshotsReady && allProjectConfigsReady,
   });
   const isSearchingThreads = threadSearchQuery.trim().length > 0;
+  const threadsSection = resolveThreadsSection({
+    hasPluginSections,
+    isSearching: isSearchingThreads,
+    collapsed: threadsCollapsed,
+  });
   const threads = useQuietThreadShells(isSearchingThreads);
   const promotingDraftThreadKeys = usePromotingDraftThreadKeys();
   const listedThreads =
@@ -1226,7 +1244,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       : scopedThreadKey(resolveListedAncestorThreadRef(routeThreadRef, threads));
   // The open draft's first send names its thread in place; a finalized draft reached by
   // navigation resolves through its redirect instead, and still reveals.
-  const routeKeyInPlace = routeDraftThread?.promotedTo != null;
+  // A plugin that opened the thread from its own list keeps the threads list where it is.
+  const routeKeyInPlace =
+    routeDraftThread?.promotedTo != null || isInPlaceReveal(routeRowThreadKey);
   // An unsent draft or a utility page such as Pull Requests lists no row but is
   // still a route, so returning to the previous thread counts as a new route;
   // null is left for Settings' gap.
@@ -3730,7 +3750,22 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           </SidebarGroup>
         }
       >
-        <SidebarGroup className="flex-1" role="presentation">
+        <PluginSlot name="sidebar.sections" />
+        {threadsSection.showHeader ? (
+          <SidebarGroup>
+            <CollapsibleSectionHeader
+              expanded={!threadsSection.hidden}
+              tone="emphasized"
+              onClick={() => setThreadsCollapsed(!threadsCollapsed)}
+            >
+              {messages(msg("Threads"))}
+            </CollapsibleSectionHeader>
+          </SidebarGroup>
+        ) : null}
+        <SidebarGroup
+          className={cn("flex-1", threadsSection.hidden && "hidden")}
+          role="presentation"
+        >
           {isSearchingThreads ? (
             threadSearchResults.length > 0 ? (
               <DndContext

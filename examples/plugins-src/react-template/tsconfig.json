@@ -1,0 +1,18 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "jsx": "react-jsx",
+    "strict": true,
+    "skipLibCheck": true,
+    "allowImportingTsExtensions": true,
+    "noEmit": true,
+    "types": ["node"],
+    "paths": {
+      "@t3tools/plugin-sdk/*": ["../../../packages/plugin-sdk/src/*"],
+      "react": ["./node_modules/@types/react"]
+    }
+  },
+  "include": ["src", "server.ts"]
+}

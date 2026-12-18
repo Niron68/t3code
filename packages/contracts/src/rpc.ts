@@ -140,6 +140,20 @@ import {
   AgentSessionScanError,
 } from "./agentSessions.ts";
 import {
+  PluginError,
+  PluginsCallInput,
+  PluginsCallResult,
+  PluginsGetWebBundleInput,
+  PluginsGetWebBundleResult,
+  PluginsListInput,
+  PluginsListResult,
+  PluginsUpdateSettingsInput,
+  PluginsUpdateSettingsResult,
+  PluginsIdInput,
+  PluginsInstallInput,
+  PluginsPluginResult,
+} from "./plugins.ts";
+import {
   AssetAccessError,
   AssetCreateUrlInput,
   AssetCreateUrlResult,
@@ -552,6 +566,13 @@ export const WS_METHODS = {
   workspaceTaskFolder: "workspace.taskFolder",
   workspaceAddTaskFolderRepository: "workspace.addTaskFolderRepository",
   workspaceLayoutCommands: "workspace.layoutCommands",
+  pluginsList: "plugins.list",
+  pluginsGetWebBundle: "plugins.getWebBundle",
+  pluginsCall: "plugins.call",
+  pluginsUpdateSettings: "plugins.updateSettings",
+  pluginsInstall: "plugins.install",
+  pluginsUninstall: "plugins.uninstall",
+  pluginsPull: "plugins.pull",
   workspaceApproveLayoutCommands: "workspace.approveLayoutCommands",
   filesystemGetMetadata: "filesystem.getMetadata",
   agentSessionsScan: "agentSessions.scan",
@@ -1922,6 +1943,48 @@ const WsWorkspaceLayoutCommandsRpc = Rpc.make(WS_METHODS.workspaceLayoutCommands
   error: Schema.Union([TaskFolderError, EnvironmentAuthorizationError]),
 });
 
+const WsPluginsListRpc = Rpc.make(WS_METHODS.pluginsList, {
+  payload: PluginsListInput,
+  success: PluginsListResult,
+  error: EnvironmentAuthorizationError,
+});
+
+const WsPluginsGetWebBundleRpc = Rpc.make(WS_METHODS.pluginsGetWebBundle, {
+  payload: PluginsGetWebBundleInput,
+  success: PluginsGetWebBundleResult,
+  error: Schema.Union([PluginError, EnvironmentAuthorizationError]),
+});
+
+const WsPluginsCallRpc = Rpc.make(WS_METHODS.pluginsCall, {
+  payload: PluginsCallInput,
+  success: PluginsCallResult,
+  error: Schema.Union([PluginError, EnvironmentAuthorizationError]),
+});
+
+const WsPluginsUpdateSettingsRpc = Rpc.make(WS_METHODS.pluginsUpdateSettings, {
+  payload: PluginsUpdateSettingsInput,
+  success: PluginsUpdateSettingsResult,
+  error: Schema.Union([PluginError, EnvironmentAuthorizationError]),
+});
+
+const WsPluginsInstallRpc = Rpc.make(WS_METHODS.pluginsInstall, {
+  payload: PluginsInstallInput,
+  success: PluginsPluginResult,
+  error: Schema.Union([PluginError, EnvironmentAuthorizationError]),
+});
+
+const WsPluginsUninstallRpc = Rpc.make(WS_METHODS.pluginsUninstall, {
+  payload: PluginsIdInput,
+  success: Schema.Struct({}),
+  error: Schema.Union([PluginError, EnvironmentAuthorizationError]),
+});
+
+const WsPluginsPullRpc = Rpc.make(WS_METHODS.pluginsPull, {
+  payload: PluginsIdInput,
+  success: PluginsPluginResult,
+  error: Schema.Union([PluginError, EnvironmentAuthorizationError]),
+});
+
 const WsWorkspaceApproveLayoutCommandsRpc = Rpc.make(WS_METHODS.workspaceApproveLayoutCommands, {
   payload: WorkspaceApproveLayoutCommandsInput,
   success: WorkspaceLayoutCommandsResult,
@@ -2930,6 +2993,13 @@ export const WsRpcGroup = RpcGroup.make(
   WsWorkspaceAddTaskFolderRepositoryRpc,
   WsWorkspaceLayoutCommandsRpc,
   WsWorkspaceApproveLayoutCommandsRpc,
+  WsPluginsListRpc,
+  WsPluginsGetWebBundleRpc,
+  WsPluginsCallRpc,
+  WsPluginsUpdateSettingsRpc,
+  WsPluginsInstallRpc,
+  WsPluginsUninstallRpc,
+  WsPluginsPullRpc,
   WsFilesystemGetMetadataRpc,
   WsAgentSessionsScanRpc,
   WsAgentSessionsImportRpc,

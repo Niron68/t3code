@@ -1,0 +1,12 @@
+{
+  "id": "react-template",
+  "name": "React Template",
+  "version": "0.1.0",
+  "description": "Starting point for a plugin written in TypeScript and React.",
+  "apiVersion": 1,
+  "server": "server.ts",
+  "web": "dist/web.js",
+  "settings": {
+    "name": { "type": "string", "title": "Your name", "default": "world" }
+  }
+}

@@ -452,6 +452,8 @@ const T3_MCP_TOOL_DEFINITIONS = {
   ),
   t3_theme_read: tool(["Read", "Reading", "Read", "themes"], "theme-read"),
   t3_theme_set: tool(["Set", "Setting", "Set", "the theme"], "theme-set"),
+  t3_plugin_tools_list: tool(["List", "Listing", "Listed", "plugin tools"], "mcp-server-list"),
+  t3_plugin_tool_call: tool(["Call", "Calling", "Called", "a plugin tool"], "mcp-server-update"),
   t3_widget_set: tool(["Set", "Setting", "Set", "a Home Screen widget"], "widget-set"),
   t3_widget_list: tool(["List", "Listing", "Listed", "Home Screen widgets"], "widget-list"),
   t3_widget_delete: tool(

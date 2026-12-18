@@ -35,6 +35,7 @@ import {
   groupSidebarThreadsByProject,
   threadGroupDestinations,
   withoutRemovedCheckout,
+  resolveThreadsSection,
 } from "./Sidebar.logic";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
@@ -1154,5 +1155,28 @@ describe("applySidebarThreadDrop", () => {
         (thread) => thread.id,
       ),
     ).toEqual(["b1", "a2"]);
+  });
+});
+
+describe("resolveThreadsSection", () => {
+  it("has no header without plugin sections", () => {
+    expect(
+      resolveThreadsSection({ hasPluginSections: false, isSearching: false, collapsed: true }),
+    ).toEqual({ showHeader: false, hidden: false });
+  });
+
+  it("folds the threads under a header when a plugin adds a section", () => {
+    expect(
+      resolveThreadsSection({ hasPluginSections: true, isSearching: false, collapsed: true }),
+    ).toEqual({ showHeader: true, hidden: true });
+    expect(
+      resolveThreadsSection({ hasPluginSections: true, isSearching: false, collapsed: false }),
+    ).toEqual({ showHeader: true, hidden: false });
+  });
+
+  it("shows search results even when folded", () => {
+    expect(
+      resolveThreadsSection({ hasPluginSections: true, isSearching: true, collapsed: true }),
+    ).toEqual({ showHeader: false, hidden: false });
   });
 });
